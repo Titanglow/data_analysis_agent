@@ -89,9 +89,11 @@ if "chat_popup_minimized" not in st.session_state:
 if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 
-# [New] 샘플 모드 플래그
+# [New] 샘플 모드 플래그 및 선택된 파일
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
+if "selected_sample_data_file" not in st.session_state:
+    st.session_state["selected_sample_data_file"] = None
 
 current_theme_is_dark = False
 if CONFIG_FILE.exists() and 'base = "dark"' in CONFIG_FILE.read_text(encoding="utf-8"):
@@ -175,6 +177,7 @@ def reset_all_inputs_and_files():
     st.session_state["chat_popup_minimized"] = False
     st.session_state["consistency_data"] = None
     st.session_state["use_sample_data"] = False
+    st.session_state["selected_sample_data_file"] = None
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
             st.session_state[k] = ""
@@ -191,6 +194,21 @@ def get_file_type_badge(filename: str) -> tuple[str, str]:
     if ext == ".txt":
         return "📝 텍스트 (.txt)", f"📝 [TXT] {filename}"
     return "📁 기타 파일", f"📁 {filename}"
+
+
+# [New] 가상 업로드 파일 객체 클래스 (로컬 샘플 파일을 streamlit uploader처럼 속임)
+class FakeUploadedFile:
+    def __init__(self, filepath):
+        self.name = os.path.basename(filepath)
+        self.size = os.path.getsize(filepath)
+        with open(filepath, "rb") as f:
+            self.data = f.read()
+
+    def read(self):
+        return self.data
+
+    def getvalue(self):
+        return self.data
 
 
 def build_pipeline_status_html(
@@ -1549,6 +1567,21 @@ def render_advanced_extensions_hub(
                         st.markdown(c_data["raw_reports"][idx])
 
 
+# [New] 가상 업로드 파일 객체 클래스 (로컬 파일을 streamlit uploader처럼 속임)
+class FakeUploadedFile:
+    def __init__(self, filepath):
+        self.name = os.path.basename(filepath)
+        self.size = os.path.getsize(filepath)
+        with open(filepath, "rb") as f:
+            self.data = f.read()
+
+    def read(self):
+        return self.data
+
+    def getvalue(self):
+        return self.data
+
+
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
 up_col1, up_col2 = st.columns([4, 1])
@@ -1565,18 +1598,31 @@ with up_col2:
         reset_all_inputs_and_files()
         st.rerun()
 
-# [New] 샘플 데이터 로더 UI
-with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (샘플 파일 원클릭 로드)", expanded=False):
-    st.markdown("로컬 폴더에 있는 `sample_`로 시작하는 샘플 파일(품질점검 기준서, 회의록 등)을 클릭 한 번으로 자동 세팅합니다.")
+# [New] 진짜 로컬 파일을 읽어오는 샘플 데이터 로더 UI
+with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (폴더 내 샘플 파일 자동 로드)", expanded=False):
+    st.markdown("현재 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.txt)를 자동으로 불러옵니다.")
 
-    sample_btn_c1, sample_btn_c2 = st.columns([1, 3])
-    with sample_btn_c1:
-        if st.button("🚀 샘플 파일 셋업", type="primary", use_container_width=True):
-            st.session_state["use_sample_data"] = True
-            st.rerun()
-    with sample_btn_c2:
-        if st.session_state.get("use_sample_data"):
-            st.success("✅ 샘플 데이터가 가상으로 로드되었습니다! (실제로는 `app.py` 하단 분석 버튼을 눌러 테스트해보세요)")
+    sample_files_in_dir = [f for f in os.listdir(".") if f.startswith("sample_") and f.endswith(('.xlsx', '.csv', '.docx', '.txt'))]
+
+    if not sample_files_in_dir:
+        st.warning("⚠️ 현재 폴더에 `sample_`로 시작하는 파일이 없습니다. `sample_데이터명.xlsx` 같은 파일을 폴더에 넣어주세요.")
+    else:
+        sample_btn_c1, sample_btn_c2 = st.columns([2, 1])
+        with sample_btn_c1:
+            selected_sample = st.selectbox(
+                "테스트할 샘플 파일을 선택하세요:",
+                options=sample_files_in_dir,
+                key="sample_file_selector"
+            )
+        with sample_btn_c2:
+            st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
+            if st.button("🚀 선택한 샘플 파일 셋업", type="primary", use_container_width=True):
+                st.session_state["use_sample_data"] = True
+                st.session_state["selected_sample_data_file"] = selected_sample
+                st.rerun()
+
+        if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
+            st.success(f"✅ `{st.session_state['selected_sample_data_file']}` 데이터가 성공적으로 로드되었습니다! (하단 분석 버튼을 눌러 테스트해보세요)")
 
 raw_df = pd.DataFrame()
 aux_sheets = {}
@@ -1584,21 +1630,22 @@ sheet_names = []
 sheet_counts = {}
 active_file_name = ""
 
-# 샘플 데이터 생성 (사용자가 버튼을 눌렀을 경우)
-if st.session_state.get("use_sample_data"):
-    # 가상의 샘플 데이터프레임 생성
-    raw_df = pd.DataFrame({
-        "TC ID": [f"TC-00{i}" for i in range(1, 16)],
-        "Procedure": ["클릭 확인"] * 10 + ["-"] * 5,
-        "Expected Result": ["정상 동작"] * 8 + ["-"] * 7,
-        "결과": ["Pass"] * 12 + ["Fail"] * 3,
-        "불량유형": ["-"] * 12 + ["UI 겹침", "속도 저하", "UI 겹침"]
-    })
-    active_file_name = "sample_TC_결과.xlsx"
-    sheet_names = ["Sheet1"]
-    sheet_counts = {"Sheet1": 15}
-    uploaded_files = []  # 업로드 파일은 없지만 데이터를 강제로 채움
+# 사용자가 샘플 버튼을 눌렀을 경우 진짜 파일을 읽어서 처리
+if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
+    sample_path = st.session_state["selected_sample_data_file"]
+    fake_file = FakeUploadedFile(sample_path)
 
+    # 엑셀이나 CSV면 메인 데이터로, Word나 TXT면 RAG 지식으로 분기
+    if sample_path.endswith(('.xlsx', '.csv')):
+        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL")
+        raw_df = raw_df_all
+        active_file_name = sample_path
+        uploaded_files = []  # 업로드 파일은 없지만 데이터를 강제로 채움
+    else:
+        st.session_state["use_sample_data"] = False  # 워드/텍스트는 사이드바 RAG 쪽에 할당해야 하므로 여기서 메인 데이터로는 쓰지 않음
+        st.warning("선택하신 파일은 텍스트/워드 문서입니다. RAG 지식 테스트를 원하시면 엑셀 데이터를 먼저 샘플로 올린 뒤 사이드바에 규정서를 올려주세요.")
+
+# 직접 업로드된 파일이 있을 경우 (샘플 모드를 덮어씀)
 if uploaded_files:
     grouped_files: dict[str, list] = {}
     file_badge_map: dict[str, str] = {}
@@ -1787,10 +1834,13 @@ with st.sidebar:
     )
 
     rag_knowledge_text = ""
-    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 가상의 RAG 지식을 로드
+    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 로컬 폴더의 진짜 샘플 문서(워드/텍스트)를 읽음
     if not rag_files and st.session_state.get("use_sample_data"):
-        rag_knowledge_text = "제1조: 미기입 TC가 1.5%를 초과할 경우 즉시 QA 파트장에게 보고한다.\n제2조: 불량 원인은 5M1E 기준으로 분석한다."
-        st.success("✅ [샘플 모드] 가상의 사내 규정(RAG) 텍스트 주입됨")
+        sample_rag_docs = [f for f in os.listdir(".") if f.startswith("sample_") and f.endswith(('.docx', '.txt'))]
+        if sample_rag_docs:
+            fake_rag_files = [FakeUploadedFile(p) for p in sample_rag_docs]
+            rag_knowledge_text = extract_knowledge_text(fake_rag_files)
+            st.success(f"✅ [샘플 모드] 폴더 내 진짜 샘플 지식 문서 {len(sample_rag_docs)}개 자동 주입 완료")
     elif rag_files:
         rag_knowledge_text = extract_knowledge_text(rag_files)
         st.success(f"✅ {len(rag_files)}개의 사내 지식 문서 내용 주입 대기 중")
@@ -1816,7 +1866,7 @@ if (not uploaded_files and not st.session_state.get("use_sample_data")) or len(r
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
         unsafe_allow_html=True,
     )
-    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 원클릭 로드]**를 눌러주세요.")
+    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 셋업]**을 눌러주세요.")
 else:
     if aux_sheets:
         with st.expander(f"📎 보조 시트({', '.join(aux_sheets.keys())}) 원문 보기 (메인 집계 건수 오염 방지를 위해 자동 분리됨)", expanded=False):
@@ -1852,7 +1902,7 @@ else:
         )
         nl_question = st.text_input("조회 조건을 자연어로 입력하세요 (비워두면 제한 없이 전체 데이터를 조회합니다):", value="", key="nl_q_input")
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
-        st.code(auto_sql, language="sql")
+        st.code(auto_sql, 지식=rag_knowledge_text, language="sql")
         try:
             df = run_sql_query(auto_sql)
             st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
