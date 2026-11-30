@@ -89,7 +89,7 @@ if "chat_popup_minimized" not in st.session_state:
 if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 
-# [New] 샘플 모드 플래그 및 선택된 파일
+# 샘플 모드 플래그 및 선택된 파일
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
@@ -196,7 +196,6 @@ def get_file_type_badge(filename: str) -> tuple[str, str]:
     return "📁 기타 파일", f"📁 {filename}"
 
 
-# [New] 가상 업로드 파일 객체 클래스 (로컬 샘플 파일을 streamlit uploader처럼 속임)
 class FakeUploadedFile:
     def __init__(self, filepath):
         self.name = os.path.basename(filepath)
@@ -915,7 +914,7 @@ def export_consistency_benchmark_to_docx(
         _p(f"• 검증 일시: {tested_at}  |  대상 모델: {model_name}  |  데이터 건수: 총 {len(target_df):,}건 (기준 {defect_threshold}%)", bold=True, size_hp=19, color="374151", after=140),
         _p("■ 1. 왜 3회 반복 실행 검증(일관성 테스트)을 수행했는가?", bold=True, size_hp=22, color="047857", before=80, after=60),
         _p("• 생성형 AI(LLM)는 동일한 데이터를 입력해도 실행할 때마다 문장 표현이나 강조점이 미세하게 달라질 수 있습니다.", size_hp=19, after=40),
-        _p("• 본 테스트는 '파이썬 선계산 + AI 해석' 구조가 3회 연속 실행 시에도 ① 핵심 통계 수치(건수·비중%), ② 사내 기준 판정 결과(확인 필요/이상 없음), ③ 필수 4대 보고서 목차를 흔들림 없이 100% 동일하게 유지하는지 검증한 자료입니다.", size_hp=19, after=120),
+        _p("• 본 테스트는 '파이썬 선계산 + AI 복호화' 구조가 3회 연속 실행 시에도 ① 핵심 통계 수치(건수·비중%), ② 사내 기준 판정 결과(확인 필요/이상 없음), ③ 필수 4대 보고서 목차를 흔들림 없이 100% 동일하게 유지하는지 검증한 자료입니다.", size_hp=19, after=120),
         _p("■ 2. 1~3회차 정량 지표 채점 요약표", bold=True, size_hp=22, color="047857", before=100, after=70),
         _tbl(
             list(metrics_df.columns),
@@ -1599,13 +1598,20 @@ with up_col2:
         st.rerun()
 
 # [New] 진짜 로컬 파일을 읽어오는 샘플 데이터 로더 UI
-with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (폴더 내 샘플 파일 자동 로드)", expanded=False):
-    st.markdown("현재 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.txt)를 자동으로 불러옵니다.")
+with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 폴더 내 샘플 자동 로드)", expanded=False):
+    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.txt)를 자동으로 불러옵니다.")
 
-    sample_files_in_dir = [f for f in os.listdir(".") if f.startswith("sample_") and f.endswith(('.xlsx', '.csv', '.docx', '.txt'))]
+    # 1. sample_file 폴더 안에서 sample_ 로 시작하는 파일들 검색
+    sample_dir = Path("sample_file")
+    sample_files_in_dir = []
+    if sample_dir.exists() and sample_dir.is_dir():
+        sample_files_in_dir = [
+            f.name for f in sample_dir.iterdir()
+            if f.name.startswith("sample_") and f.name.endswith(('.xlsx', '.csv', '.docx', '.txt'))
+        ]
 
     if not sample_files_in_dir:
-        st.warning("⚠️ 현재 폴더에 `sample_`로 시작하는 파일이 없습니다. `sample_데이터명.xlsx` 같은 파일을 폴더에 넣어주세요.")
+        st.warning("⚠️ `sample_file` 폴더 안에 `sample_`로 시작하는 파일이 없습니다. 파일을 폴더에 넣어주세요.")
     else:
         sample_btn_c1, sample_btn_c2 = st.columns([2, 1])
         with sample_btn_c1:
@@ -1618,11 +1624,11 @@ with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (폴더 내 �
             st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
             if st.button("🚀 선택한 샘플 파일 셋업", type="primary", use_container_width=True):
                 st.session_state["use_sample_data"] = True
-                st.session_state["selected_sample_data_file"] = selected_sample
+                st.session_state["selected_sample_data_file"] = str(sample_dir / selected_sample)
                 st.rerun()
 
         if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
-            st.success(f"✅ `{st.session_state['selected_sample_data_file']}` 데이터가 성공적으로 로드되었습니다! (하단 분석 버튼을 눌러 테스트해보세요)")
+            st.success(f"✅ `{Path(st.session_state['selected_sample_data_file']).name}` 데이터가 성공적으로 로드되었습니다! (하단 분석 버튼을 눌러 테스트해보세요)")
 
 raw_df = pd.DataFrame()
 aux_sheets = {}
@@ -1639,7 +1645,7 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
     if sample_path.endswith(('.xlsx', '.csv')):
         raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL")
         raw_df = raw_df_all
-        active_file_name = sample_path
+        active_file_name = Path(sample_path).name
         uploaded_files = []  # 업로드 파일은 없지만 데이터를 강제로 채움
     else:
         st.session_state["use_sample_data"] = False  # 워드/텍스트는 사이드바 RAG 쪽에 할당해야 하므로 여기서 메인 데이터로는 쓰지 않음
@@ -1834,13 +1840,18 @@ with st.sidebar:
     )
 
     rag_knowledge_text = ""
-    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 로컬 폴더의 진짜 샘플 문서(워드/텍스트)를 읽음
+    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 로컬 sample_file 폴더의 진짜 샘플 문서(워드/텍스트)를 읽음
     if not rag_files and st.session_state.get("use_sample_data"):
-        sample_rag_docs = [f for f in os.listdir(".") if f.startswith("sample_") and f.endswith(('.docx', '.txt'))]
-        if sample_rag_docs:
-            fake_rag_files = [FakeUploadedFile(p) for p in sample_rag_docs]
-            rag_knowledge_text = extract_knowledge_text(fake_rag_files)
-            st.success(f"✅ [샘플 모드] 폴더 내 진짜 샘플 지식 문서 {len(sample_rag_docs)}개 자동 주입 완료")
+        sample_dir = Path("sample_file")
+        if sample_dir.exists() and sample_dir.is_dir():
+            sample_rag_docs = [
+                str(sample_dir / f.name) for f in sample_dir.iterdir()
+                if f.name.startswith("sample_") and f.name.endswith(('.docx', '.txt'))
+            ]
+            if sample_rag_docs:
+                fake_rag_files = [FakeUploadedFile(p) for p in sample_rag_docs]
+                rag_knowledge_text = extract_knowledge_text(fake_rag_files)
+                st.success(f"✅ [샘플 모드] `sample_file` 폴더 내 샘플 지식 문서 {len(sample_rag_docs)}개 자동 주입 완료")
     elif rag_files:
         rag_knowledge_text = extract_knowledge_text(rag_files)
         st.success(f"✅ {len(rag_files)}개의 사내 지식 문서 내용 주입 대기 중")
@@ -1902,7 +1913,7 @@ else:
         )
         nl_question = st.text_input("조회 조건을 자연어로 입력하세요 (비워두면 제한 없이 전체 데이터를 조회합니다):", value="", key="nl_q_input")
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
-        st.code(auto_sql, 지식=rag_knowledge_text, language="sql")
+        st.code(auto_sql, language="sql")
         try:
             df = run_sql_query(auto_sql)
             st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
