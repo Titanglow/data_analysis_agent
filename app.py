@@ -196,18 +196,13 @@ def get_file_type_badge(filename: str) -> tuple[str, str]:
     return "📁 기타 파일", f"📁 {filename}"
 
 
-class FakeUploadedFile:
+# [에러 해결] io.BytesIO 상속을 통해 판다스(seek 함수) 에러 완벽 해결
+class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
+        with open(filepath, "rb") as f:
+            super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
-        with open(filepath, "rb") as f:
-            self.data = f.read()
-
-    def read(self):
-        return self.data
-
-    def getvalue(self):
-        return self.data
 
 
 def build_pipeline_status_html(
@@ -935,7 +930,7 @@ def export_consistency_benchmark_to_docx(
     body.extend([
         _p("■ 5. 파트회의 논의 안건 (결정 필요 사항)", bold=True, size_hp=22, color="047857", before=160, after=70),
         _p("  ① [수치 신뢰성 확인]: 3회 실행 모두 파이썬이 계산한 전체 건수·비중(%)·사내 기준 판정이 100% 동일하게 유지됨을 확인함.", size_hp=19, after=50),
-        _p("  ② [문장 표현 편차 허용 범위]: 3·4번 단락(원인 가설 및 조치 제안)의 서술 어미·예시 문장이 회차별로 소폭 달라지는 것을 실무 아이디어 다양성 측면에서 허용할지, 혹은 프롬프트 템플릿을 더 고정할지 파트 의견 수렴 필요.", size_hp=19, after=50),
+        _p("  ② [문장 표현 편차 허용 범위]: 3·4번 단락(원 가설 및 조치 제안)의 서술 어미·예시 문장이 회차별로 소폭 달라지는 것을 실무 아이디어 다양성 측면에서 허용할지, 혹은 프롬프트 템플릿을 더 고정할지 파트 의견 수렴 필요.", size_hp=19, after=50),
     ])
 
     sect_pr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
@@ -1566,19 +1561,13 @@ def render_advanced_extensions_hub(
                         st.markdown(c_data["raw_reports"][idx])
 
 
-# [New] 가상 업로드 파일 객체 클래스 (로컬 파일을 streamlit uploader처럼 속임)
-class FakeUploadedFile:
+# [에러 해결] io.BytesIO 상속을 통해 판다스(seek 함수) 에러 완벽 해결
+class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
+        with open(filepath, "rb") as f:
+            super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
-        with open(filepath, "rb") as f:
-            self.data = f.read()
-
-    def read(self):
-        return self.data
-
-    def getvalue(self):
-        return self.data
 
 
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
