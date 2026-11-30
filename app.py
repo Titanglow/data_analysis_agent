@@ -49,7 +49,6 @@ from data_agent.tools.visualizer import (
     render_smart_charts,
 )
 
-# 🌙 다크모드/화이트모드 설정을 다루는 함수
 CONFIG_DIR = Path(".streamlit")
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 
@@ -90,7 +89,10 @@ if "chat_popup_minimized" not in st.session_state:
 if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 
-# 현재 적용된 테마 읽어오기
+# [New] 샘플 모드 플래그
+if "use_sample_data" not in st.session_state:
+    st.session_state["use_sample_data"] = False
+
 current_theme_is_dark = False
 if CONFIG_FILE.exists() and 'base = "dark"' in CONFIG_FILE.read_text(encoding="utf-8"):
     current_theme_is_dark = True
@@ -99,7 +101,6 @@ if "ui_dark_mode" not in st.session_state:
 
 popup_width_css = "min(920px, 72vw)" if st.session_state.get("chat_popup_wide") else "min(620px, 48vw)"
 
-# CSS 인젝션
 st.markdown(
     f"""
     <style>
@@ -127,7 +128,6 @@ st.markdown(
         background-color: #047857 !important;
         border-color: #047857 !important;
     }}
-
     div[data-testid="stVerticalBlock"]:has(#floating-chat-marker):not(:has(div[data-testid="stVerticalBlock"] #floating-chat-marker)) {{
         position: fixed !important;
         bottom: 22px !important;
@@ -174,6 +174,7 @@ def reset_all_inputs_and_files():
     st.session_state["chat_popup_wide"] = False
     st.session_state["chat_popup_minimized"] = False
     st.session_state["consistency_data"] = None
+    st.session_state["use_sample_data"] = False
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
             st.session_state[k] = ""
@@ -1167,8 +1168,6 @@ def render_agent_analysis_section(
                 )
                 return m_code, res
 
-            # [핵심 수정]: Ctrl+C 시 스레드 종료 안되는 현상을 막기 위해
-            # 일반 executor 종료 대기를 하지 않고 as_completed로 결과를 받음
             executor = ThreadPoolExecutor(max_workers=len(selected_models))
             try:
                 future_map = {executor.submit(_run_single_model, m): m for m in selected_models}
@@ -1566,11 +1565,39 @@ with up_col2:
         reset_all_inputs_and_files()
         st.rerun()
 
+# [New] 샘플 데이터 로더 UI
+with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (샘플 파일 원클릭 로드)", expanded=False):
+    st.markdown("로컬 폴더에 있는 `sample_`로 시작하는 샘플 파일(품질점검 기준서, 회의록 등)을 클릭 한 번으로 자동 세팅합니다.")
+
+    sample_btn_c1, sample_btn_c2 = st.columns([1, 3])
+    with sample_btn_c1:
+        if st.button("🚀 샘플 파일 셋업", type="primary", use_container_width=True):
+            st.session_state["use_sample_data"] = True
+            st.rerun()
+    with sample_btn_c2:
+        if st.session_state.get("use_sample_data"):
+            st.success("✅ 샘플 데이터가 가상으로 로드되었습니다! (실제로는 `app.py` 하단 분석 버튼을 눌러 테스트해보세요)")
+
 raw_df = pd.DataFrame()
 aux_sheets = {}
 sheet_names = []
 sheet_counts = {}
 active_file_name = ""
+
+# 샘플 데이터 생성 (사용자가 버튼을 눌렀을 경우)
+if st.session_state.get("use_sample_data"):
+    # 가상의 샘플 데이터프레임 생성
+    raw_df = pd.DataFrame({
+        "TC ID": [f"TC-00{i}" for i in range(1, 16)],
+        "Procedure": ["클릭 확인"] * 10 + ["-"] * 5,
+        "Expected Result": ["정상 동작"] * 8 + ["-"] * 7,
+        "결과": ["Pass"] * 12 + ["Fail"] * 3,
+        "불량유형": ["-"] * 12 + ["UI 겹침", "속도 저하", "UI 겹침"]
+    })
+    active_file_name = "sample_TC_결과.xlsx"
+    sheet_names = ["Sheet1"]
+    sheet_counts = {"Sheet1": 15}
+    uploaded_files = []  # 업로드 파일은 없지만 데이터를 강제로 채움
 
 if uploaded_files:
     grouped_files: dict[str, list] = {}
@@ -1685,19 +1712,18 @@ if uploaded_files:
             raw_df = raw_df_all
         active_file_name = f"{target_upload.name}_{chosen_sheet}"
 
-    new_file_sig = f"{active_file_name}_{len(raw_df)}"
-    if st.session_state.get("current_file_sig") != new_file_sig:
-        st.session_state["current_file_sig"] = new_file_sig
-        st.session_state["saved_results"] = {}
-        st.session_state["pipeline_logs"] = []
-        st.session_state["chat_history"] = []
-        st.session_state["chat_popup_mode"] = False
-        st.session_state["consistency_data"] = None
+new_file_sig = f"{active_file_name}_{len(raw_df)}"
+if st.session_state.get("current_file_sig") != new_file_sig:
+    st.session_state["current_file_sig"] = new_file_sig
+    st.session_state["saved_results"] = {}
+    st.session_state["pipeline_logs"] = []
+    st.session_state["chat_history"] = []
+    st.session_state["chat_popup_mode"] = False
+    st.session_state["consistency_data"] = None
 
 with st.sidebar:
     st.header("⚙️ 앱 화면 및 환경 설정")
 
-    # 🌙 다크모드 라디오 위젯
     theme_sel = st.radio(
         "화면 테마 변경",
         options=["☀️ 화이트 모드", "🌙 다크 모드"],
@@ -1761,7 +1787,11 @@ with st.sidebar:
     )
 
     rag_knowledge_text = ""
-    if rag_files:
+    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 가상의 RAG 지식을 로드
+    if not rag_files and st.session_state.get("use_sample_data"):
+        rag_knowledge_text = "제1조: 미기입 TC가 1.5%를 초과할 경우 즉시 QA 파트장에게 보고한다.\n제2조: 불량 원인은 5M1E 기준으로 분석한다."
+        st.success("✅ [샘플 모드] 가상의 사내 규정(RAG) 텍스트 주입됨")
+    elif rag_files:
         rag_knowledge_text = extract_knowledge_text(rag_files)
         st.success(f"✅ {len(rag_files)}개의 사내 지식 문서 내용 주입 대기 중")
 
@@ -1781,12 +1811,12 @@ with st.sidebar:
 
 pipeline_slot = st.empty()
 
-if not uploaded_files or len(raw_df) == 0:
+if (not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0:
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
         unsafe_allow_html=True,
     )
-    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하면 1~5단계 실시간 파이프라인이 가동됩니다.")
+    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 원클릭 로드]**를 눌러주세요.")
 else:
     if aux_sheets:
         with st.expander(f"📎 보조 시트({', '.join(aux_sheets.keys())}) 원문 보기 (메인 집계 건수 오염 방지를 위해 자동 분리됨)", expanded=False):
@@ -1818,7 +1848,7 @@ else:
     with tab_nl:
         st.caption(
             f"테이블(`{TABLE_NAME}`) 컬럼: `{list(raw_df.columns)}` | "
-            "💡 입력 예시: **`A라인과 B라인 조회해줘`**, **`Procedure 미기입`**, **`상위 30건`**"
+            "💡 입력 예시: **`Fail 조회해줘`**, **`Procedure 미기입`**, **`상위 30건`**"
         )
         nl_question = st.text_input("조회 조건을 자연어로 입력하세요 (비워두면 제한 없이 전체 데이터를 조회합니다):", value="", key="nl_q_input")
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
