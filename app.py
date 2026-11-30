@@ -193,6 +193,8 @@ def get_file_type_badge(filename: str) -> tuple[str, str]:
         return "📄 워드 (.docx)", f"📄 [Word] {filename}"
     if ext == ".txt":
         return "📝 텍스트 (.txt)", f"📝 [TXT] {filename}"
+    if ext == ".hwp":
+        return "📝 한글 (.hwp)", f"📝 [HWP] {filename}"
     return "📁 기타 파일", f"📁 {filename}"
 
 
@@ -930,7 +932,7 @@ def export_consistency_benchmark_to_docx(
     body.extend([
         _p("■ 5. 파트회의 논의 안건 (결정 필요 사항)", bold=True, size_hp=22, color="047857", before=160, after=70),
         _p("  ① [수치 신뢰성 확인]: 3회 실행 모두 파이썬이 계산한 전체 건수·비중(%)·사내 기준 판정이 100% 동일하게 유지됨을 확인함.", size_hp=19, after=50),
-        _p("  ② [문장 표현 편차 허용 범위]: 3·4번 단락(원 가설 및 조치 제안)의 서술 어미·예시 문장이 회차별로 소폭 달라지는 것을 실무 아이디어 다양성 측면에서 허용할지, 혹은 프롬프트 템플릿을 더 고정할지 파트 의견 수렴 필요.", size_hp=19, after=50),
+        _p("  ② [문장 표현 편차 허용 범위]: 3·4번 단락(원인 가설 및 조치 제안)의 서술 어미·예시 문장이 회차별로 소폭 달라지는 것을 실무 아이디어 다양성 측면에서 허용할지, 혹은 프롬프트 템플릿을 더 고정할지 파트 의견 수렴 필요.", size_hp=19, after=50),
     ])
 
     sect_pr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
@@ -1561,22 +1563,14 @@ def render_advanced_extensions_hub(
                         st.markdown(c_data["raw_reports"][idx])
 
 
-# [에러 해결] io.BytesIO 상속을 통해 판다스(seek 함수) 에러 완벽 해결
-class FakeUploadedFile(io.BytesIO):
-    def __init__(self, filepath):
-        with open(filepath, "rb") as f:
-            super().__init__(f.read())
-        self.name = os.path.basename(filepath)
-        self.size = os.path.getsize(filepath)
-
-
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
 up_col1, up_col2 = st.columns([4, 1])
 with up_col1:
+    # 1. 메인 파일 업로더 확장자 수정 (TXT 제외, DOCX 포함)
     uploaded_files = st.file_uploader(
-        "📂 사내 데이터 분석용 엑셀/CSV 파일 업로드 (다중 첨부 · 동시 분석 지원)",
-        type=["csv", "xlsx"],
+        "📂 사내 데이터 분석용 파일 업로드 (엑셀/CSV/워드 동시 분석 지원)",
+        type=["csv", "xlsx", "docx"],
         accept_multiple_files=True,
         key=f"file_uploader_{st.session_state['uploader_key']}",
     )
@@ -1586,26 +1580,25 @@ with up_col2:
         reset_all_inputs_and_files()
         st.rerun()
 
-# [New] 진짜 로컬 파일을 읽어오는 샘플 데이터 로더 UI
 with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 폴더 내 샘플 자동 로드)", expanded=False):
-    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.txt)를 자동으로 불러옵니다.")
+    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.hwp)를 자동으로 불러옵니다.")
 
-    # 1. sample_file 폴더 안에서 sample_ 로 시작하는 파일들 검색
     sample_dir = Path("sample_file")
     sample_files_in_dir = []
     if sample_dir.exists() and sample_dir.is_dir():
+        # 메인 분석용 샘플로는 엑셀, CSV, 워드만 허용
         sample_files_in_dir = [
             f.name for f in sample_dir.iterdir()
-            if f.name.startswith("sample_") and f.name.endswith(('.xlsx', '.csv', '.docx', '.txt'))
+            if f.name.startswith("sample_") and f.name.endswith(('.xlsx', '.csv', '.docx'))
         ]
 
     if not sample_files_in_dir:
-        st.warning("⚠️ `sample_file` 폴더 안에 `sample_`로 시작하는 파일이 없습니다. 파일을 폴더에 넣어주세요.")
+        st.warning("⚠️ `sample_file` 폴더 안에 `sample_`로 시작하는 엑셀/워드 파일이 없습니다.")
     else:
         sample_btn_c1, sample_btn_c2 = st.columns([2, 1])
         with sample_btn_c1:
             selected_sample = st.selectbox(
-                "테스트할 샘플 파일을 선택하세요:",
+                "테스트할 메인 데이터(샘플 파일)를 선택하세요:",
                 options=sample_files_in_dir,
                 key="sample_file_selector"
             )
@@ -1630,15 +1623,15 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
     sample_path = st.session_state["selected_sample_data_file"]
     fake_file = FakeUploadedFile(sample_path)
 
-    # 엑셀이나 CSV면 메인 데이터로, Word나 TXT면 RAG 지식으로 분기
-    if sample_path.endswith(('.xlsx', '.csv')):
+    # [수정] 엑셀, CSV, Word(.docx) 모두 메인 데이터(raw_df)로 파싱 시도
+    if sample_path.endswith(('.xlsx', '.csv', '.docx')):
         raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL")
         raw_df = raw_df_all
         active_file_name = Path(sample_path).name
-        uploaded_files = []  # 업로드 파일은 없지만 데이터를 강제로 채움
+        uploaded_files = []
     else:
-        st.session_state["use_sample_data"] = False  # 워드/텍스트는 사이드바 RAG 쪽에 할당해야 하므로 여기서 메인 데이터로는 쓰지 않음
-        st.warning("선택하신 파일은 텍스트/워드 문서입니다. RAG 지식 테스트를 원하시면 엑셀 데이터를 먼저 샘플로 올린 뒤 사이드바에 규정서를 올려주세요.")
+        st.session_state["use_sample_data"] = False
+        st.warning("지원하지 않는 포맷입니다. (Excel, CSV, DOCX만 메인 데이터로 지원)")
 
 # 직접 업로드된 파일이 있을 경우 (샘플 모드를 덮어씀)
 if uploaded_files:
@@ -1821,21 +1814,22 @@ with st.sidebar:
     st.divider()
 
     st.subheader("📚 사내 지식 문서 (RAG) 연동")
+    # 2. RAG 파일 업로더 확장자 수정 (TXT, DOCX, HWP 지원)
     rag_files = st.file_uploader(
-        "리포트 작성 시 참고할 사내 규정서, 과거 회의록(Word .docx, TXT)을 올려주세요.",
-        type=["docx", "txt"],
+        "리포트 작성 시 참고할 사내 규정서, 과거 회의록(Word, TXT, HWP)을 올려주세요.",
+        type=["docx", "txt", "hwp"],
         accept_multiple_files=True,
         key="rag_uploader"
     )
 
     rag_knowledge_text = ""
-    # 샘플 버튼이 활성화되었고 파일을 올리지 않았다면 로컬 sample_file 폴더의 진짜 샘플 문서(워드/텍스트)를 읽음
     if not rag_files and st.session_state.get("use_sample_data"):
         sample_dir = Path("sample_file")
         if sample_dir.exists() and sample_dir.is_dir():
+            # RAG용 샘플은 .docx, .txt, .hwp 만 읽어오기
             sample_rag_docs = [
                 str(sample_dir / f.name) for f in sample_dir.iterdir()
-                if f.name.startswith("sample_") and f.name.endswith(('.docx', '.txt'))
+                if f.name.startswith("sample_") and f.name.endswith(('.docx', '.txt', '.hwp'))
             ]
             if sample_rag_docs:
                 fake_rag_files = [FakeUploadedFile(p) for p in sample_rag_docs]
