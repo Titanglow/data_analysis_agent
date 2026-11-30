@@ -95,7 +95,9 @@ def load_and_sync_to_db(uploaded_file, selected_sheet="ALL") -> tuple[pd.DataFra
         dfs_to_concat = []
         for s in main_sheets:
             temp_df = df_dict[s].copy()
-            temp_df.insert(0, '시트명', s)
+            # [해결] 이미 '시트명' 컬럼이 존재하면 삽입하지 않도록 방어 코드 추가
+            if '시트명' not in temp_df.columns:
+                temp_df.insert(0, '시트명', s)
             dfs_to_concat.append(temp_df)
         combined_df = pd.concat(dfs_to_concat, ignore_index=True) if dfs_to_concat else pd.DataFrame()
 
