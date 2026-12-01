@@ -91,12 +91,10 @@ if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 if "bookmark_folder_name" not in st.session_state:
     st.session_state["bookmark_folder_name"] = ""
-
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
     st.session_state["selected_sample_data_file"] = None
-
 if "history_view_mode" not in st.session_state:
     st.session_state["history_view_mode"] = False
 
@@ -260,11 +258,82 @@ def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: st
         json.dump(history, f, ensure_ascii=False, indent=2)
 
 
-def delete_history_bookmark(tgt_path: Path, entry_id: str):
+def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
     history = load_history_bookmarks(tgt_path)
-    history = [h for h in history if h["id"] != entry_id]
+    history = [h for h in history if h["id"] not in ids_to_delete]
     with open(tgt_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
+
+
+# [New] 관리자 대량 삭제 다이얼로그 (팝업창)
+@st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
+def show_admin_dashboard():
+    pwd = st.text_input("관리자 비밀번호를 입력하세요 :", type="password")
+    if pwd == "2015":
+        st.success("✅ 관리자 인증 완료")
+        st.markdown("체크박스를 선택하여 여러 개의 분석 기록을 한 번에 영구 삭제할 수 있습니다.")
+
+        hist_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
+        hist_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
+
+        # 삭제용 체크박스를 그리기 위한 리스트 취합
+        all_hist = []
+        for h in hist_real: h["_type"] = "실무 데이터"
+        for h in hist_sample: h["_type"] = "샘플 데이터"
+        all_hist.extend(hist_real)
+        all_hist.extend(hist_sample)
+
+        if not all_hist:
+            st.info("현재 저장된 과거 분석 기록이 없습니다.")
+            return
+
+        # 최신순 정렬
+        all_hist.sort(key=lambda x: x["id"], reverse=True)
+
+        delete_options = {h["id"]: f"[{h['_type']}] {h['folder']} ➔ {h['file_name']} (기준 {h.get('threshold', 1.5)}%) / 날짜: {h['id'][5:16]}" for h in all_hist}
+
+        # 다중 선택 (체크박스 드롭다운)
+        selected_ids_to_delete = st.multiselect(
+            "🗑️ 삭제할 분석 기록을 모두 골라주세요:",
+            options=list(delete_options.keys()),
+            format_func=lambda x: delete_options[x]
+        )
+
+        del_c1, del_c2 = st.columns([1, 1])
+        with del_c1:
+            if st.button("🚨 선택한 기록 영구 삭제", type="primary", use_container_width=True):
+                if not selected_ids_to_delete:
+                    st.warning("삭제할 항목을 먼저 선택해주세요.")
+                else:
+                    real_ids_to_delete = [h["id"] for h in hist_real if h["id"] in selected_ids_to_delete]
+                    sample_ids_to_delete = [h["id"] for h in hist_sample if h["id"] in selected_ids_to_delete]
+                    if real_ids_to_delete:
+                        batch_delete_history_bookmarks(HISTORY_FILE_PATH_REAL, real_ids_to_delete)
+                    if sample_ids_to_delete:
+                        batch_delete_history_bookmarks(HISTORY_FILE_PATH_SAMPLE, sample_ids_to_delete)
+                    st.session_state["history_view_mode"] = False  # 삭제 후 화면 꼬임 방지
+                    st.rerun()
+
+        with del_c2:
+            # 관리자용 보너스: 전체 히스토리 목록 CSV 덤프 내보내기
+            log_df = pd.DataFrame([{
+                "구분": h["_type"],
+                "분석 일시": h["id"],
+                "폴더(북마크)": h["folder"],
+                "파일명": h["file_name"],
+                "기준값(%)": h.get("threshold", 1.5),
+            } for h in all_hist])
+            csv_bytes = log_df.to_csv(index=False, encoding='utf-8-sig').encode('utf-8-sig')
+            st.download_button(
+                label="📊 전체 분석 이력 내보내기 (.csv)",
+                data=csv_bytes,
+                file_name=f"Admin_Analysis_Logs_{datetime.now().strftime('%m%d')}.csv",
+                mime="text/csv",
+                use_container_width=True
+            )
+
+    elif pwd:
+        st.error("비밀번호가 틀렸습니다.")
 
 
 def build_pipeline_status_html(
@@ -1874,7 +1943,7 @@ with st.sidebar:
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
 
-        def _render_history_tab(h_list, is_sample, tgt_path):
+        def _render_history_tab(h_list, is_sample):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
             else:
@@ -1887,7 +1956,6 @@ with st.sidebar:
                     items = folder_groups[selected_folder]
                     items.sort(key=lambda x: x["id"], reverse=True)
 
-                    # [UX 개선] 날짜 포맷 직관적으로 변경 (예: 11-30 15:30)
                     item_options = {h["id"]: f"[{h['id'][5:16]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items}
                     selected_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x], key=f"hist_i_{is_sample}")
 
@@ -1906,29 +1974,20 @@ with st.sidebar:
                         st.session_state["saved_results"] = chosen["results"]
                         st.session_state["pipeline_logs"] = chosen.get("logs", [])
 
-                        # [UX 개선] 불러온 기록의 폴더명을 하단 3번 분석칸의 텍스트 입력창에도 자동 반영해줌
                         st.session_state["bookmark_folder_name"] = chosen["folder"]
-
                         st.session_state["use_sample_data"] = is_sample
                         st.session_state["history_view_mode"] = True
                         st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
 
-                    # [기능 추가] 관리자 전용 삭제 모드 (비밀번호 보호)
-                    with st.expander("🔐 관리자 전용 (기록 삭제)", expanded=False):
-                        pwd = st.text_input("삭제 권한 비밀번호 입력", type="password", key=f"hist_pwd_{is_sample}")
-                        if pwd == "2015":
-                            if st.button("🚨 현재 선택된 기록 완전 삭제", type="primary", key=f"hist_del_{is_sample}"):
-                                delete_history_bookmark(tgt_path, selected_id)
-                                st.success("삭제 완료! 다시 '불러오기' 탭을 열어주세요.")
-                                st.rerun()
-                        elif pwd:
-                            st.error("비밀번호가 틀렸습니다.")
-
 
         with hist_tab1:
-            _render_history_tab(history_real, is_sample=False, tgt_path=HISTORY_FILE_PATH_REAL)
+            _render_history_tab(history_real, is_sample=False)
         with hist_tab2:
-            _render_history_tab(history_sample, is_sample=True, tgt_path=HISTORY_FILE_PATH_SAMPLE)
+            _render_history_tab(history_sample, is_sample=True)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+        if st.button("⚙️ 관리자 모드 (기록 대량 삭제)", type="secondary", use_container_width=True):
+            show_admin_dashboard()
 
     if st.session_state["saved_results"]:
         if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", use_container_width=True):
