@@ -91,11 +91,14 @@ if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 if "bookmark_folder_name" not in st.session_state:
     st.session_state["bookmark_folder_name"] = ""
-
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
     st.session_state["selected_sample_data_file"] = None
+
+# [New] 북마크 복원 시 화면 렌더링 꼬임을 막기 위한 전용 모드 스위치
+if "history_view_mode" not in st.session_state:
+    st.session_state["history_view_mode"] = False
 
 ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
 HISTORY_FILE_PATH_REAL = Path("history_real.json")
@@ -189,6 +192,7 @@ def reset_all_inputs_and_files():
     st.session_state["use_sample_data"] = False
     st.session_state["selected_sample_data_file"] = None
     st.session_state["bookmark_folder_name"] = ""
+    st.session_state["history_view_mode"] = False
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
             st.session_state[k] = ""
@@ -1685,6 +1689,7 @@ with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 
             st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
             if st.button("🚀 선택한 샘플 파일 셋업", type="primary", use_container_width=True):
                 st.session_state["use_sample_data"] = True
+                st.session_state["history_view_mode"] = False
                 st.session_state["selected_sample_data_file"] = str(sample_dir / selected_sample)
                 st.rerun()
 
@@ -1697,7 +1702,7 @@ sheet_names = []
 sheet_counts = {}
 active_file_name = ""
 
-if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
+if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file") and not st.session_state.get("history_view_mode"):
     sample_path = st.session_state["selected_sample_data_file"]
     fake_file = FakeUploadedFile(sample_path)
 
@@ -1712,6 +1717,7 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
 
 if uploaded_files:
     st.session_state["use_sample_data"] = False
+    st.session_state["history_view_mode"] = False
     grouped_files: dict[str, list] = {}
     file_badge_map: dict[str, str] = {}
     for f_obj in uploaded_files:
@@ -1854,7 +1860,7 @@ with st.sidebar:
 
     st.divider()
 
-    with st.expander("📜 과거 분석 기록 북마크 불러오기", expanded=False):
+    with st.expander("📜 과거 분석 기록 불러오기", expanded=False):
         history_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
         history_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
@@ -1880,7 +1886,6 @@ with st.sidebar:
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)
 
-                        # [해결] convert_dtypes()로 숫자를 유연하게 변환한 후, 요약표 생성 전 object로 변경해 빈칸(fillna) 에러 완전 차단
                         df_restored = pd.DataFrame(chosen["target_df"]).convert_dtypes()
                         st.session_state["last_analyzed_df"] = df_restored
                         st.session_state["last_summary_df"] = df_restored.astype(object).describe(include="all").fillna("")
@@ -1894,6 +1899,7 @@ with st.sidebar:
                         st.session_state["pipeline_logs"] = chosen.get("logs", [])
 
                         st.session_state["use_sample_data"] = is_sample
+                        st.session_state["history_view_mode"] = True
                         st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
 
 
@@ -1980,12 +1986,14 @@ with st.sidebar:
 
 pipeline_slot = st.empty()
 
+# [수정] 복원 모드 스위치(history_view_mode)를 켜서 렌더링 증발 100% 방지
 is_history_loaded = False
-if not uploaded_files and not st.session_state.get("use_sample_data") and st.session_state.get("last_analyzed_df") is not None:
+if not uploaded_files and st.session_state.get("history_view_mode") and st.session_state.get("last_analyzed_df") is not None:
     raw_df = st.session_state["last_analyzed_df"]
     aux_sheets = st.session_state["last_aux_sheets"]
     is_history_loaded = True
 
+# 데이터가 전혀 없을 때 업로드 유도 배너 출력
 if not is_history_loaded and ((not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0):
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
@@ -2031,7 +2039,7 @@ else:
 
         if is_history_loaded:
             df = raw_df
-            st.success("✅ [과거 기록 복원 모드] 쿼리 실행 없이 저장된 과거 데이터를 즉시 렌더링합니다.")
+            st.success("✅ [과거 기록 복원 모드] DB 쿼리 실행 없이 저장된 과거 데이터를 즉시 렌더링합니다.")
             st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
         else:
             try:
@@ -2085,7 +2093,7 @@ else:
                 )
 
     target_df = df if len(df) > 0 else raw_df
-    # [수정] 통계표(summary_df) 생성 시에도 에러가 나지 않도록 유연하게 object 변환 처리
+    # [수정] 통계표 생성 시 타입 강제 부여로 fillna 에러 완전 차단
     summary_df = target_df.astype(object).describe(include="all").fillna("")
     st.divider()
 
