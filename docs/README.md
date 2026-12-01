@@ -6,13 +6,14 @@
 - 엑셀 양식 자동 검증 및 사내 기준값(%) 연동
 - RAG 사내 지식 문서(Word/TXT/HWP) 주입 파이프라인
 - 3대 멀티 LLM(로컬 Ollama, Groq, Gemini) 동시 병렬 분석 비교
-- 대화형 후속 질문 채팅방 (대화 기록 내보내기 지원)
-- 분석 이력(History) 폴더 북마크 자동 저장 및 1초 복원
-- 관리자 전용 북마크 대량 삭제 및 로그 CSV 내보내기
+- 대화형 후속 질문 채팅방 (팝업 모드 및 대화 기록 내보내기 지원)
+- 분석 이력(History) 폴더 북마크 드롭다운 1초 복원
+- ⚙관리자 다이얼로그 전용 북마크 대량 삭제 및 로그 CSV 백업 (비번: )
 
 ## 📁 주요 아키텍처
-- `app.py`: Streamlit 메인 UI (파이프라인 통제, RAG, 팝업 채팅, 히스토리 관리)
-- `internal_analysis.db` / `sample_analysis.db` (실무/샘플 데이터 완전 분리)
+- `app.py`: Streamlit 메인 UI 
+- `internal_analysis.db` / `sample_analysis.db` (실무/샘플 데이터베이스 철통 분리)
+- `history_real.json` / `history_sample.json` (실무/샘플 분석 기록 영구 분리 보존)
 
 ---
 

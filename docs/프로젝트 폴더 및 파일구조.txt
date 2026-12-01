@@ -1,26 +1,29 @@
-data_analysis_agent/
-├── .streamlit/
-│   └── config.toml              # 에메랄드 그린(#059669) UI 테마
-├── data_agent/                  # AI 에이전트 핵심 코어 패키지
-│   ├── config.py                # 테마, 사내 기준(1.5%), 모델 라벨 관리
-│   ├── state.py                 # LangGraph 공유 저장소(AgentState) 스키마
-│   ├── llm.py                   # 멀티 LLM 라우터 (Groq 404 / Gemini 503 서버 과부하 방어, Ollama 10분 Timeout 적용)
-│   ├── graph.py                 # LangGraph 워크플로우
-│   ├── excel_exporter.py        # 전수 TC ID 명단 산출, 마스터 엑셀 및 쪽나누기 워드 생성
-│   ├── nodes/
-│   │   ├── analyzer_node.py     # 파이썬 통계·이상치 고속 추출
-│   │   └── reporter_node.py     # 4단락 무환각 리포트 및 샘플 나열 차단
-│   └── tools/
-│       ├── data_loader.py       # 다중 시트·RGB 배경색 추출, 사내 지식 문서(Word, TXT) RAG 텍스트 추출 기능 통합
-│       └── visualizer.py        # 양식 검증, 4대 KPI, 차트 렌더링
-├── docs/                        # 문서 보관소
-│   ├── README.md                # 💡 GitHub 대문(루트) 백업본
-│   ├── W46_progress.md          # 1주 차 기록서
-│   ├── W47_progress.md          # 2주 차 기록서 (플로팅 채팅, 워드 패키징, 토큰 최적화)
-│   ├── W48_progress.md          # 3주 차 기록서 (플로팅 채팅, 워드 패키징, 토큰 최적화)
-│   ├── 파일간 호출 순서.txt
-│   └── 노드구성도_뷰어.html      # 공유용 인터랙티브 아키텍처 뷰어
-├── app.py                       # 메인 Streamlit 대시보드 (5단계 파이프라인, RAG 업로더, 플로팅 팝업 채팅, 대화 내역 .txt 저장, 다크모드/화이트모드 UI 스위치)
-├── main.py                      # CLI 터미널 실행 진입점
-├── run.bat                      # 윈도우 배치 파일
-└── .gitignore                   # 보안 파일 제외 규칙
+[사내 데이터 분석 AI 에이전트 폴더 구조 (W49 최신)]
+
+📦 data_analysis_agent
+ ├── app.py                      # 메인 UI (RAG 업로더, 팝업 채팅, 3대 AI 비교, 📜북마크 저장/복원, ⚙️관리자 대량삭제)
+ ├── requirements.txt            # 파이썬 의존성 패키지 목록
+ ├── .env.example                # API Key 환경변수 템플릿
+ ├── run.bat                     # 윈도우 실행 배치 파일
+ ├── history_real.json           # 실무 데이터 전용 AI 분석 이력(북마크) 영구 저장소
+ ├── history_sample.json         # 샘플 데이터 전용 AI 분석 이력(북마크) 영구 저장소
+ ├── sample_file/                # 실무진 시연 및 1초 체험을 위한 샘플 엑셀/워드 문서 보관 폴더
+ ├── data_agent/                 # 에이전트 핵심 로직 패키지
+ │   ├── config.py               # 설정값 (프롬프트, 색상 등)
+ │   ├── graph.py                # LangGraph 워크플로우 정의
+ │   ├── llm.py                  # LLM 호출 모듈 (Groq, Gemini, Ollama 라우터)
+ │   ├── state.py                # 에이전트 상태(State) 정의
+ │   ├── nodes/                  # 랭그래프 노드 모듈
+ │   │   ├── analyzer_node.py    # 데이터 분석 노드
+ │   │   └── reporter_node.py    # 보고서 작성 노드
+ │   └── tools/                  # 파이썬 도구 모듈
+ │       ├── data_loader.py      # 실무(internal)/샘플(sample) 동적 DB 덮어쓰기 로직
+ │       └── visualizer.py       # Plotly 시각화 모듈
+ ├── docs/                       # 프로젝트 산출물 및 기획 문서
+ │   ├── README.md                # 💡 GitHub 대문(루트) 
+ │   ├── W??_progress.md          # ?주 차 기록서
+ │   ├── 파일간 호출 순서.txt
+ │   └── 노드구성도_뷰어.html      # 공유용 인터랙티브 아키텍처 뷰어
+ ├── main.py                      # CLI 터미널 실행 진입점
+ ├── run.bat                      # 윈도우 배치 파일 (미정)
+ └── .gitignore                   # 보안 파일 제외 규칙
