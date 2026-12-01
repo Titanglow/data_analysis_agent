@@ -91,12 +91,12 @@ if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 if "bookmark_folder_name" not in st.session_state:
     st.session_state["bookmark_folder_name"] = ""
+
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
     st.session_state["selected_sample_data_file"] = None
 
-# [New] 북마크 복원 시 화면 렌더링 꼬임을 막기 위한 전용 모드 스위치
 if "history_view_mode" not in st.session_state:
     st.session_state["history_view_mode"] = False
 
@@ -256,6 +256,13 @@ def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: st
         "logs": pipeline_logs
     }
     history.append(entry)
+    with open(tgt_path, "w", encoding="utf-8") as f:
+        json.dump(history, f, ensure_ascii=False, indent=2)
+
+
+def delete_history_bookmark(tgt_path: Path, entry_id: str):
+    history = load_history_bookmarks(tgt_path)
+    history = [h for h in history if h["id"] != entry_id]
     with open(tgt_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
 
@@ -1860,14 +1867,14 @@ with st.sidebar:
 
     st.divider()
 
-    with st.expander("📜 과거 분석 기록 불러오기", expanded=False):
+    with st.expander("📜 과거 분석 기록 북마크 불러오기", expanded=False):
         history_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
         history_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
 
-        def _render_history_tab(h_list, is_sample):
+        def _render_history_tab(h_list, is_sample, tgt_path):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
             else:
@@ -1880,7 +1887,8 @@ with st.sidebar:
                     items = folder_groups[selected_folder]
                     items.sort(key=lambda x: x["id"], reverse=True)
 
-                    item_options = {h["id"]: f"[{h['id'][-8:-3]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items}
+                    # [UX 개선] 날짜 포맷 직관적으로 변경 (예: 11-30 15:30)
+                    item_options = {h["id"]: f"[{h['id'][5:16]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items}
                     selected_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x], key=f"hist_i_{is_sample}")
 
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
@@ -1898,15 +1906,29 @@ with st.sidebar:
                         st.session_state["saved_results"] = chosen["results"]
                         st.session_state["pipeline_logs"] = chosen.get("logs", [])
 
+                        # [UX 개선] 불러온 기록의 폴더명을 하단 3번 분석칸의 텍스트 입력창에도 자동 반영해줌
+                        st.session_state["bookmark_folder_name"] = chosen["folder"]
+
                         st.session_state["use_sample_data"] = is_sample
                         st.session_state["history_view_mode"] = True
                         st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
 
+                    # [기능 추가] 관리자 전용 삭제 모드 (비밀번호 보호)
+                    with st.expander("🔐 관리자 전용 (기록 삭제)", expanded=False):
+                        pwd = st.text_input("삭제 권한 비밀번호 입력", type="password", key=f"hist_pwd_{is_sample}")
+                        if pwd == "2015":
+                            if st.button("🚨 현재 선택된 기록 완전 삭제", type="primary", key=f"hist_del_{is_sample}"):
+                                delete_history_bookmark(tgt_path, selected_id)
+                                st.success("삭제 완료! 다시 '불러오기' 탭을 열어주세요.")
+                                st.rerun()
+                        elif pwd:
+                            st.error("비밀번호가 틀렸습니다.")
+
 
         with hist_tab1:
-            _render_history_tab(history_real, is_sample=False)
+            _render_history_tab(history_real, is_sample=False, tgt_path=HISTORY_FILE_PATH_REAL)
         with hist_tab2:
-            _render_history_tab(history_sample, is_sample=True)
+            _render_history_tab(history_sample, is_sample=True, tgt_path=HISTORY_FILE_PATH_SAMPLE)
 
     if st.session_state["saved_results"]:
         if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", use_container_width=True):
@@ -1986,14 +2008,12 @@ with st.sidebar:
 
 pipeline_slot = st.empty()
 
-# [수정] 복원 모드 스위치(history_view_mode)를 켜서 렌더링 증발 100% 방지
 is_history_loaded = False
 if not uploaded_files and st.session_state.get("history_view_mode") and st.session_state.get("last_analyzed_df") is not None:
     raw_df = st.session_state["last_analyzed_df"]
     aux_sheets = st.session_state["last_aux_sheets"]
     is_history_loaded = True
 
-# 데이터가 전혀 없을 때 업로드 유도 배너 출력
 if not is_history_loaded and ((not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0):
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
@@ -2093,7 +2113,6 @@ else:
                 )
 
     target_df = df if len(df) > 0 else raw_df
-    # [수정] 통계표 생성 시 타입 강제 부여로 fillna 에러 완전 차단
     summary_df = target_df.astype(object).describe(include="all").fillna("")
     st.divider()
 
