@@ -90,7 +90,7 @@ if "chat_popup_minimized" not in st.session_state:
 if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
 if "bookmark_folder_name" not in st.session_state:
-    st.session_state["bookmark_folder_name"] = ""
+    st.session_state["bookmark_folder_name"] = "기타"
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
@@ -189,7 +189,7 @@ def reset_all_inputs_and_files():
     st.session_state["consistency_data"] = None
     st.session_state["use_sample_data"] = False
     st.session_state["selected_sample_data_file"] = None
-    st.session_state["bookmark_folder_name"] = ""
+    st.session_state["bookmark_folder_name"] = "기타"
     st.session_state["history_view_mode"] = False
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
@@ -265,10 +265,9 @@ def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
         json.dump(history, f, ensure_ascii=False, indent=2)
 
 
-# [New] 관리자 대량 삭제 다이얼로그 (팝업창)
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
-    pwd = st.text_input("관리자 비밀번호를 입력하세요 :", type="password")
+    pwd = st.text_input("관리자 비밀번호를 입력하세요 ", type="password")
     if pwd == "2015":
         st.success("✅ 관리자 인증 완료")
         st.markdown("체크박스를 선택하여 여러 개의 분석 기록을 한 번에 영구 삭제할 수 있습니다.")
@@ -276,7 +275,6 @@ def show_admin_dashboard():
         hist_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
         hist_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
-        # 삭제용 체크박스를 그리기 위한 리스트 취합
         all_hist = []
         for h in hist_real: h["_type"] = "실무 데이터"
         for h in hist_sample: h["_type"] = "샘플 데이터"
@@ -287,12 +285,10 @@ def show_admin_dashboard():
             st.info("현재 저장된 과거 분석 기록이 없습니다.")
             return
 
-        # 최신순 정렬
         all_hist.sort(key=lambda x: x["id"], reverse=True)
 
         delete_options = {h["id"]: f"[{h['_type']}] {h['folder']} ➔ {h['file_name']} (기준 {h.get('threshold', 1.5)}%) / 날짜: {h['id'][5:16]}" for h in all_hist}
 
-        # 다중 선택 (체크박스 드롭다운)
         selected_ids_to_delete = st.multiselect(
             "🗑️ 삭제할 분석 기록을 모두 골라주세요:",
             options=list(delete_options.keys()),
@@ -311,11 +307,10 @@ def show_admin_dashboard():
                         batch_delete_history_bookmarks(HISTORY_FILE_PATH_REAL, real_ids_to_delete)
                     if sample_ids_to_delete:
                         batch_delete_history_bookmarks(HISTORY_FILE_PATH_SAMPLE, sample_ids_to_delete)
-                    st.session_state["history_view_mode"] = False  # 삭제 후 화면 꼬임 방지
+                    st.session_state["history_view_mode"] = False
                     st.rerun()
 
         with del_c2:
-            # 관리자용 보너스: 전체 히스토리 목록 CSV 덤프 내보내기
             log_df = pd.DataFrame([{
                 "구분": h["_type"],
                 "분석 일시": h["id"],
@@ -1238,7 +1233,20 @@ def render_agent_analysis_section(
         with bm_col1:
             run_clicked = st.button(btn_label, type="primary", use_container_width=True)
         with bm_col2:
-            st.session_state["bookmark_folder_name"] = st.text_input("📂 북마크 폴더 지정 (선택)", value=st.session_state.get("bookmark_folder_name", ""), placeholder="예: A검증 (미입력시 '기타')", label_visibility="collapsed")
+            # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
+            all_hist = load_history_bookmarks(HISTORY_FILE_PATH_REAL) + load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
+            existing_folders = sorted(list(dict.fromkeys(h["folder"] for h in all_hist if h["folder"] != "기타")))
+            folder_opts = ["기타"] + existing_folders + ["+ 새 폴더 직접 입력..."]
+
+            # 이전에 불러온 폴더가 있다면 해당 항목을 기본 선택으로 맞춤
+            default_f = st.session_state.get("bookmark_folder_name", "기타")
+            idx = folder_opts.index(default_f) if default_f in folder_opts else 0
+
+            selected_opt = st.selectbox("📂 북마크 폴더 지정", options=folder_opts, index=idx, label_visibility="collapsed")
+            if selected_opt == "+ 새 폴더 직접 입력...":
+                st.session_state["bookmark_folder_name"] = st.text_input("새 폴더명 입력:", placeholder="예: A검증", label_visibility="collapsed")
+            else:
+                st.session_state["bookmark_folder_name"] = selected_opt
 
     with btn_c2:
         if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True):
@@ -1943,7 +1951,7 @@ with st.sidebar:
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
 
-        def _render_history_tab(h_list, is_sample):
+        def _render_history_tab(h_list, is_sample, tgt_path):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
             else:
@@ -1981,9 +1989,9 @@ with st.sidebar:
 
 
         with hist_tab1:
-            _render_history_tab(history_real, is_sample=False)
+            _render_history_tab(history_real, is_sample=False, tgt_path=HISTORY_FILE_PATH_REAL)
         with hist_tab2:
-            _render_history_tab(history_sample, is_sample=True)
+            _render_history_tab(history_sample, is_sample=True, tgt_path=HISTORY_FILE_PATH_SAMPLE)
 
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("⚙️ 관리자 모드 (기록 대량 삭제)", type="secondary", use_container_width=True):
