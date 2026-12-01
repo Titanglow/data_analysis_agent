@@ -2,6 +2,7 @@
 import io
 import os
 import re
+import json
 import sqlite3
 import zipfile
 import urllib.parse
@@ -88,12 +89,23 @@ if "chat_popup_minimized" not in st.session_state:
     st.session_state["chat_popup_minimized"] = False
 if "consistency_data" not in st.session_state:
     st.session_state["consistency_data"] = None
+if "bookmark_folder_name" not in st.session_state:
+    st.session_state["bookmark_folder_name"] = ""
 
 # 샘플 모드 플래그 및 선택된 파일
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
     st.session_state["selected_sample_data_file"] = None
+
+# [DB 분리] 샘플 모드일 때는 sample_analysis.db 사용
+ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
+HISTORY_FILE_PATH = Path("history_sample.json") if st.session_state.get("use_sample_data") else Path("history_real.json")
+
+# SQLite DB_PATH 환경변수처럼 덮어쓰기 (data_loader.py 내의 의존성 해결을 위해)
+import data_agent.tools.data_loader as dl_module
+
+dl_module.DB_PATH = ACTIVE_DB_PATH
 
 current_theme_is_dark = False
 if CONFIG_FILE.exists() and 'base = "dark"' in CONFIG_FILE.read_text(encoding="utf-8"):
@@ -178,6 +190,7 @@ def reset_all_inputs_and_files():
     st.session_state["consistency_data"] = None
     st.session_state["use_sample_data"] = False
     st.session_state["selected_sample_data_file"] = None
+    st.session_state["bookmark_folder_name"] = ""
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
             st.session_state[k] = ""
@@ -198,13 +211,53 @@ def get_file_type_badge(filename: str) -> tuple[str, str]:
     return "📁 기타 파일", f"📁 {filename}"
 
 
-# [에러 해결] io.BytesIO 상속을 통해 판다스(seek 함수) 에러 완벽 해결
 class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
         with open(filepath, "rb") as f:
             super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
+
+
+# [New] 북마크(히스토리) 관리 함수들
+def load_history_bookmarks() -> list:
+    if not HISTORY_FILE_PATH.exists():
+        return []
+    try:
+        with open(HISTORY_FILE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except:
+        return []
+
+
+def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: str, threshold: float, saved_res: dict, target_df: pd.DataFrame, aux_sheets: dict, pipeline_logs: list):
+    history = load_history_bookmarks()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    folder_tag = folder_name.strip() if folder_name.strip() else "기타"
+
+    # DataFrame을 dict로 변환 (JSON 저장을 위해)
+    df_json = target_df.to_dict(orient="records")
+    aux_json = {k: v.to_dict(orient="records") for k, v in aux_sheets.items()}
+
+    # 엑셀/워드 바이트(bytes)는 JSON 직렬화 불가이므로 None 처리 (불러올 때 다시 렌더링하면 됨)
+    clean_res = {}
+    for m, r in saved_res.items():
+        clean_res[m] = {k: v for k, v in r.items() if k not in ["excel_bytes", "docx_bytes"]}
+
+    entry = {
+        "id": now_str,
+        "folder": folder_tag,
+        "file_name": file_name,
+        "filter": active_filter,
+        "threshold": threshold,
+        "results": clean_res,
+        "target_df": df_json,
+        "aux_sheets": aux_json,
+        "logs": pipeline_logs
+    }
+    history.append(entry)
+    with open(HISTORY_FILE_PATH, "w", encoding="utf-8") as f:
+        json.dump(history, f, ensure_ascii=False, indent=2)
 
 
 def build_pipeline_status_html(
@@ -980,24 +1033,27 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
     p_c1, p_c2 = st.columns(2)
     with p_c1:
-        st.download_button(
-            label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
-            data=res_data["excel_bytes"],
-            file_name=f"report_{m_code}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key=f"popup_dl_xlsx_{m_code}",
-            type="primary",
-            use_container_width=True,
-        )
+        # 이력에서 불러온 경우 엑셀/워드 바이트가 없을 수 있음 (재생성 필요 시 생략)
+        if res_data.get("excel_bytes"):
+            st.download_button(
+                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
+                data=res_data["excel_bytes"],
+                file_name=f"report_{m_code}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"popup_dl_xlsx_{m_code}",
+                type="primary",
+                use_container_width=True,
+            )
     with p_c2:
-        st.download_button(
-            label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
-            data=res_data["docx_bytes"],
-            file_name=f"report_{m_code}.docx",
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            key=f"popup_dl_docx_{m_code}",
-            use_container_width=True,
-        )
+        if res_data.get("docx_bytes"):
+            st.download_button(
+                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
+                data=res_data["docx_bytes"],
+                file_name=f"report_{m_code}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key=f"popup_dl_docx_{m_code}",
+                use_container_width=True,
+            )
 
 
 @st.fragment
@@ -1102,7 +1158,14 @@ def render_agent_analysis_section(
         btn_label = "🚀 에이전트 정밀 분석 실행 (선택 모델 동시 병렬 실행)"
         if rag_knowledge_text:
             btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
-        run_clicked = st.button(btn_label, type="primary", use_container_width=True)
+
+        # [New] 북마크(폴더) 지정 입력칸
+        bm_col1, bm_col2 = st.columns([2.5, 1])
+        with bm_col1:
+            run_clicked = st.button(btn_label, type="primary", use_container_width=True)
+        with bm_col2:
+            st.session_state["bookmark_folder_name"] = st.text_input("📂 북마크 폴더 지정 (선택)", value=st.session_state.get("bookmark_folder_name", ""), placeholder="예: A검증 (미입력시 '기타')", label_visibility="collapsed")
+
     with btn_c2:
         if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True):
             reset_all_inputs_and_files()
@@ -1215,6 +1278,19 @@ def render_agent_analysis_section(
             st.session_state["last_summary_df"] = summary_df
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
+
+            # [New] 북마크 히스토리 자동 저장
+            save_to_history_bookmark(
+                folder_name=st.session_state.get("bookmark_folder_name", ""),
+                file_name=active_file_name,
+                active_filter=active_filter_text,
+                threshold=defect_threshold,
+                saved_res=new_results,
+                target_df=target_df,
+                aux_sheets=aux_sheets,
+                pipeline_logs=logs
+            )
+
             st.rerun()
 
     saved = st.session_state.get("saved_results", {})
@@ -1240,6 +1316,19 @@ def render_agent_analysis_section(
             return "color: #059669; font-weight: bold;" if isinstance(val, str) and ("Groq" in val or "Ollama" in val or "Gemini" in val) else ""
 
         st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
+
+        # 엑셀/워드 바이트가 없으면(히스토리 로드 시) 다시 생성
+        need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
+        if need_rebuild:
+            for m in display_models:
+                saved[m]["excel_bytes"] = export_analysis_to_excel(
+                    popup_df, popup_summary_df, saved[m]["report"], saved[m]["elapsed_time"], m,
+                    aux_sheets=saved_aux, threshold=defect_threshold, analyzed_at=saved[m].get("analyzed_at"),
+                )
+                saved[m]["docx_bytes"] = export_analysis_to_docx(
+                    popup_df, saved[m]["report"], saved[m]["elapsed_time"], MODEL_LABELS.get(m, m),
+                    threshold=defect_threshold, analyzed_at=saved[m].get("analyzed_at"),
+                )
 
         combined_excel_bytes = export_combined_analysis_to_excel(
             popup_df, saved, MODEL_LABELS, aux_sheets=saved_aux, threshold=defect_threshold
@@ -1292,26 +1381,18 @@ def render_agent_analysis_section(
 
                 dl_b1, dl_b2 = st.columns(2)
                 with dl_b1:
-                    live_single_xlsx = export_analysis_to_excel(
-                        popup_df, popup_summary_df, updated_report, res_item["elapsed_time"], m_code,
-                        aux_sheets=saved_aux, threshold=defect_threshold, analyzed_at=res_item.get("analyzed_at"),
-                    )
                     st.download_button(
                         label=f"📥 {m_code} 엑셀 (.xlsx)",
-                        data=live_single_xlsx,
+                        data=res_item["excel_bytes"],
                         file_name=f"report_{m_code}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key=f"dl_persist_xlsx_{m_code}_{idx}",
                         use_container_width=True,
                     )
                 with dl_b2:
-                    live_single_docx = export_analysis_to_docx(
-                        popup_df, updated_report, res_item["elapsed_time"], MODEL_LABELS.get(m_code, m_code),
-                        threshold=defect_threshold, analyzed_at=res_item.get("analyzed_at"),
-                    )
                     st.download_button(
                         label=f"📄 {m_code} 워드 (.docx)",
-                        data=live_single_docx,
+                        data=res_item["docx_bytes"],
                         file_name=f"report_{m_code}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         key=f"dl_persist_docx_{m_code}_{idx}",
@@ -1567,7 +1648,6 @@ st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
 up_col1, up_col2 = st.columns([4, 1])
 with up_col1:
-    # 1. 메인 파일 업로더 확장자 수정 (TXT 제외, DOCX 포함)
     uploaded_files = st.file_uploader(
         "📂 사내 데이터 분석용 파일 업로드 (엑셀/CSV/워드 동시 분석 지원)",
         type=["csv", "xlsx", "docx"],
@@ -1581,12 +1661,11 @@ with up_col2:
         st.rerun()
 
 with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 폴더 내 샘플 자동 로드)", expanded=False):
-    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.hwp)를 자동으로 불러옵니다.")
+    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx)를 자동으로 불러옵니다.")
 
     sample_dir = Path("sample_file")
     sample_files_in_dir = []
     if sample_dir.exists() and sample_dir.is_dir():
-        # 메인 분석용 샘플로는 엑셀, CSV, 워드만 허용
         sample_files_in_dir = [
             f.name for f in sample_dir.iterdir()
             if f.name.startswith("sample_") and f.name.endswith(('.xlsx', '.csv', '.docx'))
@@ -1623,7 +1702,6 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
     sample_path = st.session_state["selected_sample_data_file"]
     fake_file = FakeUploadedFile(sample_path)
 
-    # [수정] 엑셀, CSV, Word(.docx) 모두 메인 데이터(raw_df)로 파싱 시도
     if sample_path.endswith(('.xlsx', '.csv', '.docx')):
         raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL")
         raw_df = raw_df_all
@@ -1635,6 +1713,8 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
 
 # 직접 업로드된 파일이 있을 경우 (샘플 모드를 덮어씀)
 if uploaded_files:
+    # 파일을 올린 즉시 샘플 모드를 끄고 실무 DB 모드로 전환
+    st.session_state["use_sample_data"] = False
     grouped_files: dict[str, list] = {}
     file_badge_map: dict[str, str] = {}
     for f_obj in uploaded_files:
@@ -1719,7 +1799,7 @@ if uploaded_files:
                         st.caption("💡 서로 다른 컬럼 구조의 파일들이 함께 선택되어 '파일명' 기준으로 통합 병합되었습니다.")
                     raw_df = pd.concat(merged_dfs, ignore_index=True) if merged_dfs else pd.DataFrame()
                     if len(raw_df) > 0:
-                        with sqlite3.connect(DB_PATH) as conn:
+                        with sqlite3.connect(ACTIVE_DB_PATH) as conn:
                             raw_df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)
                     aux_sheets = merged_aux
                     active_file_name = "MULTI_" + "_".join(chosen_multi_names)
@@ -1775,8 +1855,49 @@ with st.sidebar:
         reset_all_inputs_and_files()
         st.rerun()
 
+    st.divider()
+
+    # [New] 북마크(과거 분석 기록) 불러오기 UI
+    history_db_type = "샘플 데이터 모드" if st.session_state.get("use_sample_data") else "실무 데이터 모드"
+    with st.expander(f"📜 과거 분석 기록 북마크 불러오기 ({history_db_type})", expanded=False):
+        history_list = load_history_bookmarks()
+        if not history_list:
+            st.caption("저장된 과거 분석 기록이 없습니다.")
+        else:
+            folder_groups = {}
+            for h in history_list:
+                folder_groups.setdefault(h["folder"], []).append(h)
+
+            selected_folder = st.selectbox("📂 북마크 폴더 선택", options=list(folder_groups.keys()))
+            if selected_folder:
+                items_in_folder = folder_groups[selected_folder]
+                # 최신순 정렬
+                items_in_folder.sort(key=lambda x: x["id"], reverse=True)
+
+                item_options = {h["id"]: f"[{h['id'][-8:-3]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items_in_folder}
+                selected_item_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x])
+
+                if st.button("▶️ 선택한 기록 불러오기", use_container_width=True):
+                    chosen_history = next(h for h in items_in_folder if h["id"] == selected_item_id)
+
+                    # 기록 복원
+                    st.session_state["last_analyzed_df"] = pd.DataFrame(chosen_history["target_df"])
+                    # summary_df는 target_df에서 다시 계산
+                    st.session_state["last_summary_df"] = st.session_state["last_analyzed_df"].describe(include="all").fillna("")
+
+                    res_aux = {}
+                    for k, v in chosen_history.get("aux_sheets", {}).items():
+                        res_aux[k] = pd.DataFrame(v)
+                    st.session_state["last_aux_sheets"] = res_aux
+
+                    st.session_state["saved_results"] = chosen_history["results"]
+                    st.session_state["pipeline_logs"] = chosen_history.get("logs", [])
+
+                    # 현재 뷰 세팅 변경 (파일 업로더를 속일 순 없지만 화면에 뿌려줌)
+                    st.success(f"✅ {chosen_history['file_name']} 기록을 복원했습니다!")
+
     if st.session_state["saved_results"]:
-        if st.button("🗑️ AI 분석 결과만 초기화 (파일 유지)", key="sidebar_reset_res", use_container_width=True):
+        if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", use_container_width=True):
             st.session_state["saved_results"] = {}
             st.session_state["pipeline_logs"] = []
             st.rerun()
@@ -1814,7 +1935,6 @@ with st.sidebar:
     st.divider()
 
     st.subheader("📚 사내 지식 문서 (RAG) 연동")
-    # 2. RAG 파일 업로더 확장자 수정 (TXT, DOCX, HWP 지원)
     rag_files = st.file_uploader(
         "리포트 작성 시 참고할 사내 규정서, 과거 회의록(Word, TXT, HWP)을 올려주세요.",
         type=["docx", "txt", "hwp"],
@@ -1826,7 +1946,6 @@ with st.sidebar:
     if not rag_files and st.session_state.get("use_sample_data"):
         sample_dir = Path("sample_file")
         if sample_dir.exists() and sample_dir.is_dir():
-            # RAG용 샘플은 .docx, .txt, .hwp 만 읽어오기
             sample_rag_docs = [
                 str(sample_dir / f.name) for f in sample_dir.iterdir()
                 if f.name.startswith("sample_") and f.name.endswith(('.docx', '.txt', '.hwp'))
@@ -1848,19 +1967,27 @@ with st.sidebar:
             "- API 비용 0원, 무제한 사용 가능\n\n"
             "**모델별 특징:**\n"
             "- `7B / 8B`: 데이터 분석 및 리포트 작성 품질이 가장 우수한 표준 모델\n"
-            "- `3B / 4B`: 사양 낮은 PC에서 빠른 속도를 원할 때 쓰는 경량 모델"
+            "- `3B / 4B`: 사양 낮은 PC에서 빠른 속도를 원할 때 쓰 경량 모델"
         )
         chosen_ollama = st.selectbox("구동할 로컬 모델 변경", options=ollama_models, index=0)
         os.environ["LOCAL_MODEL_NAME"] = chosen_ollama
 
 pipeline_slot = st.empty()
 
-if (not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0:
+# 불러온 히스토리 데이터가 있다면 raw_df를 해당 데이터로 교체해줌
+is_history_loaded = False
+if not uploaded_files and not st.session_state.get("use_sample_data") and st.session_state.get("last_analyzed_df") is not None:
+    # This means user clicked "불러오기" from history without uploading a new file
+    raw_df = st.session_state["last_analyzed_df"]
+    aux_sheets = st.session_state["last_aux_sheets"]
+    is_history_loaded = True
+
+if not is_history_loaded and ((not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0):
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
         unsafe_allow_html=True,
     )
-    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 셋업]**을 눌러주세요.")
+    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 셋업]**, 혹은 좌측의 **[📜 분석 기록 불러오기]**를 이용해주세요.")
 else:
     if aux_sheets:
         with st.expander(f"📎 보조 시트({', '.join(aux_sheets.keys())}) 원문 보기 (메인 집계 건수 오염 방지를 위해 자동 분리됨)", expanded=False):
@@ -1904,7 +2031,7 @@ else:
             if nl_question.strip():
                 active_filter_text = nl_question.strip()
         except Exception as e:
-            st.error(f"SQL 실행 오류: {e}")
+            # 히스토리 로드 상태이거나 에러 시 원본 출력
             df = raw_df
 
     with tab_kw:
@@ -1926,14 +2053,14 @@ else:
             except Exception as e:
                 st.error(f"오류: {e}")
 
-        if DB_PATH.exists():
+        if ACTIVE_DB_PATH.exists():
             dl_c1, dl_c2 = st.columns(2)
             with dl_c1:
-                with open(DB_PATH, "rb") as f:
+                with open(ACTIVE_DB_PATH, "rb") as f:
                     st.download_button(
                         label="💾 SQLite DB 바이너리 파일 (.db) 다운로드",
                         data=f,
-                        file_name="internal_analysis.db",
+                        file_name=ACTIVE_DB_PATH.name,
                         mime="application/octet-stream",
                         use_container_width=True,
                     )
