@@ -97,7 +97,6 @@ if "use_sample_data" not in st.session_state:
 if "selected_sample_data_file" not in st.session_state:
     st.session_state["selected_sample_data_file"] = None
 
-# [DB 분리] 샘플 모드일 때는 sample_analysis.db 사용
 ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
 HISTORY_FILE_PATH_REAL = Path("history_real.json")
 HISTORY_FILE_PATH_SAMPLE = Path("history_sample.json")
@@ -1847,12 +1846,11 @@ with st.sidebar:
 
     st.divider()
 
-    # [수정] 실무용과 샘플용 북마크를 동시에 로드해서 보여주기 (F5 새로고침 증발 버그 완전 해결)
-    with st.expander("📜 과거 분석 기록 북마크 불러오기", expanded=False):
+    with st.expander("📜 과거 분석 기록 불러오기", expanded=False):
         history_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
         history_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
-        hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 북마크", "💡 샘플 데이터 북마크"])
+        hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
 
         def _render_history_tab(h_list, is_sample):
@@ -1863,7 +1861,7 @@ with st.sidebar:
                 for h in h_list:
                     folder_groups.setdefault(h["folder"], []).append(h)
 
-                selected_folder = st.selectbox("📂 북마크 폴더 선택", options=list(folder_groups.keys()), key=f"hist_f_{is_sample}")
+                selected_folder = st.selectbox("📂 폴더 선택", options=list(folder_groups.keys()), key=f"hist_f_{is_sample}")
                 if selected_folder:
                     items = folder_groups[selected_folder]
                     items.sort(key=lambda x: x["id"], reverse=True)
@@ -1874,14 +1872,20 @@ with st.sidebar:
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)
 
-                        # [수정] JSON에서 복원한 숫자 데이터가 문자로 인식되어 차트가 깨지지 않도록 to_numeric 강제 적용
-                        restored_df = pd.DataFrame(chosen["target_df"]).apply(pd.to_numeric, errors='ignore')
-                        st.session_state["last_analyzed_df"] = restored_df
-                        st.session_state["last_summary_df"] = restored_df.describe(include="all").fillna("")
+                        # [에러 완벽 해결] df 컬럼별로 안전하게 숫자로 변환 (apply to_numeric 충돌 방지)
+                        df_restored = pd.DataFrame(chosen["target_df"])
+                        for col in df_restored.columns:
+                            df_restored[col] = pd.to_numeric(df_restored[col], errors='ignore')
+                        st.session_state["last_analyzed_df"] = df_restored
+                        st.session_state["last_summary_df"] = df_restored.describe(include="all").fillna("")
 
                         res_aux = {}
                         for k, v in chosen.get("aux_sheets", {}).items():
-                            res_aux[k] = pd.DataFrame(v).apply(pd.to_numeric, errors='ignore')
+                            aux_restored = pd.DataFrame(v)
+                            for col in aux_restored.columns:
+                                aux_restored[col] = pd.to_numeric(aux_restored[col], errors='ignore')
+                            res_aux[k] = aux_restored
+
                         st.session_state["last_aux_sheets"] = res_aux
                         st.session_state["saved_results"] = chosen["results"]
                         st.session_state["pipeline_logs"] = chosen.get("logs", [])
@@ -1973,14 +1977,12 @@ with st.sidebar:
 
 pipeline_slot = st.empty()
 
-# [수정] 불러온 히스토리 데이터가 있다면 해당 데이터로 덮어쓰기
 is_history_loaded = False
 if not uploaded_files and not st.session_state.get("use_sample_data") and st.session_state.get("last_analyzed_df") is not None:
     raw_df = st.session_state["last_analyzed_df"]
     aux_sheets = st.session_state["last_aux_sheets"]
     is_history_loaded = True
 
-# 데이터가 전혀 없을 때 업로드 유도 배너 출력
 if not is_history_loaded and ((not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0):
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
@@ -2024,7 +2026,6 @@ else:
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
         st.code(auto_sql, language="sql")
 
-        # [수정] 히스토리를 불러온 상태라면 DB SQL 쿼리를 강제 차단하고 복원된 데이터 유지
         if is_history_loaded:
             df = raw_df
             st.success("✅ [과거 기록 복원 모드] 쿼리 실행 없이 저장된 과거 데이터를 즉시 렌더링합니다.")
