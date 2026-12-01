@@ -92,7 +92,6 @@ if "consistency_data" not in st.session_state:
 if "bookmark_folder_name" not in st.session_state:
     st.session_state["bookmark_folder_name"] = ""
 
-# 샘플 모드 플래그 및 선택된 파일
 if "use_sample_data" not in st.session_state:
     st.session_state["use_sample_data"] = False
 if "selected_sample_data_file" not in st.session_state:
@@ -100,9 +99,9 @@ if "selected_sample_data_file" not in st.session_state:
 
 # [DB 분리] 샘플 모드일 때는 sample_analysis.db 사용
 ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
-HISTORY_FILE_PATH = Path("history_sample.json") if st.session_state.get("use_sample_data") else Path("history_real.json")
+HISTORY_FILE_PATH_REAL = Path("history_real.json")
+HISTORY_FILE_PATH_SAMPLE = Path("history_sample.json")
 
-# SQLite DB_PATH 환경변수처럼 덮어쓰기 (data_loader.py 내의 의존성 해결을 위해)
 import data_agent.tools.data_loader as dl_module
 
 dl_module.DB_PATH = ACTIVE_DB_PATH
@@ -219,27 +218,25 @@ class FakeUploadedFile(io.BytesIO):
         self.size = os.path.getsize(filepath)
 
 
-# [New] 북마크(히스토리) 관리 함수들
-def load_history_bookmarks() -> list:
-    if not HISTORY_FILE_PATH.exists():
+def load_history_bookmarks(target_path: Path) -> list:
+    if not target_path.exists():
         return []
     try:
-        with open(HISTORY_FILE_PATH, "r", encoding="utf-8") as f:
+        with open(target_path, "r", encoding="utf-8") as f:
             return json.load(f)
     except:
         return []
 
 
 def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: str, threshold: float, saved_res: dict, target_df: pd.DataFrame, aux_sheets: dict, pipeline_logs: list):
-    history = load_history_bookmarks()
+    tgt_path = HISTORY_FILE_PATH_SAMPLE if st.session_state.get("use_sample_data") else HISTORY_FILE_PATH_REAL
+    history = load_history_bookmarks(tgt_path)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     folder_tag = folder_name.strip() if folder_name.strip() else "기타"
 
-    # DataFrame을 dict로 변환 (JSON 저장을 위해)
     df_json = target_df.to_dict(orient="records")
     aux_json = {k: v.to_dict(orient="records") for k, v in aux_sheets.items()}
 
-    # 엑셀/워드 바이트(bytes)는 JSON 직렬화 불가이므로 None 처리 (불러올 때 다시 렌더링하면 됨)
     clean_res = {}
     for m, r in saved_res.items():
         clean_res[m] = {k: v for k, v in r.items() if k not in ["excel_bytes", "docx_bytes"]}
@@ -256,7 +253,7 @@ def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: st
         "logs": pipeline_logs
     }
     history.append(entry)
-    with open(HISTORY_FILE_PATH, "w", encoding="utf-8") as f:
+    with open(tgt_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
 
 
@@ -1033,7 +1030,6 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
     p_c1, p_c2 = st.columns(2)
     with p_c1:
-        # 이력에서 불러온 경우 엑셀/워드 바이트가 없을 수 있음 (재생성 필요 시 생략)
         if res_data.get("excel_bytes"):
             st.download_button(
                 label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
@@ -1159,7 +1155,6 @@ def render_agent_analysis_section(
         if rag_knowledge_text:
             btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
 
-        # [New] 북마크(폴더) 지정 입력칸
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
             run_clicked = st.button(btn_label, type="primary", use_container_width=True)
@@ -1279,7 +1274,6 @@ def render_agent_analysis_section(
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
 
-            # [New] 북마크 히스토리 자동 저장
             save_to_history_bookmark(
                 folder_name=st.session_state.get("bookmark_folder_name", ""),
                 file_name=active_file_name,
@@ -1317,7 +1311,6 @@ def render_agent_analysis_section(
 
         st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
 
-        # 엑셀/워드 바이트가 없으면(히스토리 로드 시) 다시 생성
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
             for m in display_models:
@@ -1697,7 +1690,6 @@ sheet_names = []
 sheet_counts = {}
 active_file_name = ""
 
-# 사용자가 샘플 버튼을 눌렀을 경우 진짜 파일을 읽어서 처리
 if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
     sample_path = st.session_state["selected_sample_data_file"]
     fake_file = FakeUploadedFile(sample_path)
@@ -1711,9 +1703,7 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
         st.session_state["use_sample_data"] = False
         st.warning("지원하지 않는 포맷입니다. (Excel, CSV, DOCX만 메인 데이터로 지원)")
 
-# 직접 업로드된 파일이 있을 경우 (샘플 모드를 덮어씀)
 if uploaded_files:
-    # 파일을 올린 즉시 샘플 모드를 끄고 실무 DB 모드로 전환
     st.session_state["use_sample_data"] = False
     grouped_files: dict[str, list] = {}
     file_badge_map: dict[str, str] = {}
@@ -1857,44 +1847,53 @@ with st.sidebar:
 
     st.divider()
 
-    # [New] 북마크(과거 분석 기록) 불러오기 UI
-    history_db_type = "샘플 데이터 모드" if st.session_state.get("use_sample_data") else "실무 데이터 모드"
-    with st.expander(f"📜 과거 분석 기록 북마크 불러오기 ({history_db_type})", expanded=False):
-        history_list = load_history_bookmarks()
-        if not history_list:
-            st.caption("저장된 과거 분석 기록이 없습니다.")
-        else:
-            folder_groups = {}
-            for h in history_list:
-                folder_groups.setdefault(h["folder"], []).append(h)
+    # [수정] 실무용과 샘플용 북마크를 동시에 로드해서 보여주기 (F5 새로고침 증발 버그 완전 해결)
+    with st.expander("📜 과거 분석 기록 북마크 불러오기", expanded=False):
+        history_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
+        history_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
-            selected_folder = st.selectbox("📂 북마크 폴더 선택", options=list(folder_groups.keys()))
-            if selected_folder:
-                items_in_folder = folder_groups[selected_folder]
-                # 최신순 정렬
-                items_in_folder.sort(key=lambda x: x["id"], reverse=True)
+        hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 북마크", "💡 샘플 데이터 북마크"])
 
-                item_options = {h["id"]: f"[{h['id'][-8:-3]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items_in_folder}
-                selected_item_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x])
 
-                if st.button("▶️ 선택한 기록 불러오기", use_container_width=True):
-                    chosen_history = next(h for h in items_in_folder if h["id"] == selected_item_id)
+        def _render_history_tab(h_list, is_sample):
+            if not h_list:
+                st.caption("저장된 과거 분석 기록이 없습니다.")
+            else:
+                folder_groups = {}
+                for h in h_list:
+                    folder_groups.setdefault(h["folder"], []).append(h)
 
-                    # 기록 복원
-                    st.session_state["last_analyzed_df"] = pd.DataFrame(chosen_history["target_df"])
-                    # summary_df는 target_df에서 다시 계산
-                    st.session_state["last_summary_df"] = st.session_state["last_analyzed_df"].describe(include="all").fillna("")
+                selected_folder = st.selectbox("📂 북마크 폴더 선택", options=list(folder_groups.keys()), key=f"hist_f_{is_sample}")
+                if selected_folder:
+                    items = folder_groups[selected_folder]
+                    items.sort(key=lambda x: x["id"], reverse=True)
 
-                    res_aux = {}
-                    for k, v in chosen_history.get("aux_sheets", {}).items():
-                        res_aux[k] = pd.DataFrame(v)
-                    st.session_state["last_aux_sheets"] = res_aux
+                    item_options = {h["id"]: f"[{h['id'][-8:-3]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items}
+                    selected_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x], key=f"hist_i_{is_sample}")
 
-                    st.session_state["saved_results"] = chosen_history["results"]
-                    st.session_state["pipeline_logs"] = chosen_history.get("logs", [])
+                    if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
+                        chosen = next(h for h in items if h["id"] == selected_id)
 
-                    # 현재 뷰 세팅 변경 (파일 업로더를 속일 순 없지만 화면에 뿌려줌)
-                    st.success(f"✅ {chosen_history['file_name']} 기록을 복원했습니다!")
+                        # [수정] JSON에서 복원한 숫자 데이터가 문자로 인식되어 차트가 깨지지 않도록 to_numeric 강제 적용
+                        restored_df = pd.DataFrame(chosen["target_df"]).apply(pd.to_numeric, errors='ignore')
+                        st.session_state["last_analyzed_df"] = restored_df
+                        st.session_state["last_summary_df"] = restored_df.describe(include="all").fillna("")
+
+                        res_aux = {}
+                        for k, v in chosen.get("aux_sheets", {}).items():
+                            res_aux[k] = pd.DataFrame(v).apply(pd.to_numeric, errors='ignore')
+                        st.session_state["last_aux_sheets"] = res_aux
+                        st.session_state["saved_results"] = chosen["results"]
+                        st.session_state["pipeline_logs"] = chosen.get("logs", [])
+
+                        st.session_state["use_sample_data"] = is_sample
+                        st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
+
+
+        with hist_tab1:
+            _render_history_tab(history_real, is_sample=False)
+        with hist_tab2:
+            _render_history_tab(history_sample, is_sample=True)
 
     if st.session_state["saved_results"]:
         if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", use_container_width=True):
@@ -1967,21 +1966,21 @@ with st.sidebar:
             "- API 비용 0원, 무제한 사용 가능\n\n"
             "**모델별 특징:**\n"
             "- `7B / 8B`: 데이터 분석 및 리포트 작성 품질이 가장 우수한 표준 모델\n"
-            "- `3B / 4B`: 사양 낮은 PC에서 빠른 속도를 원할 때 쓰 경량 모델"
+            "- `3B / 4B`: 사양 낮은 PC에서 빠른 속도를 원할 때 쓰는 경량 모델"
         )
         chosen_ollama = st.selectbox("구동할 로컬 모델 변경", options=ollama_models, index=0)
         os.environ["LOCAL_MODEL_NAME"] = chosen_ollama
 
 pipeline_slot = st.empty()
 
-# 불러온 히스토리 데이터가 있다면 raw_df를 해당 데이터로 교체해줌
+# [수정] 불러온 히스토리 데이터가 있다면 해당 데이터로 덮어쓰기
 is_history_loaded = False
 if not uploaded_files and not st.session_state.get("use_sample_data") and st.session_state.get("last_analyzed_df") is not None:
-    # This means user clicked "불러오기" from history without uploading a new file
     raw_df = st.session_state["last_analyzed_df"]
     aux_sheets = st.session_state["last_aux_sheets"]
     is_history_loaded = True
 
+# 데이터가 전혀 없을 때 업로드 유도 배너 출력
 if not is_history_loaded and ((not uploaded_files and not st.session_state.get("use_sample_data")) or len(raw_df) == 0):
     pipeline_slot.markdown(
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
@@ -2024,21 +2023,27 @@ else:
         nl_question = st.text_input("조회 조건을 자연어로 입력하세요 (비워두면 제한 없이 전체 데이터를 조회합니다):", value="", key="nl_q_input")
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
         st.code(auto_sql, language="sql")
-        try:
-            df = run_sql_query(auto_sql)
-            st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
-            st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
-            if nl_question.strip():
-                active_filter_text = nl_question.strip()
-        except Exception as e:
-            # 히스토리 로드 상태이거나 에러 시 원본 출력
+
+        # [수정] 히스토리를 불러온 상태라면 DB SQL 쿼리를 강제 차단하고 복원된 데이터 유지
+        if is_history_loaded:
             df = raw_df
+            st.success("✅ [과거 기록 복원 모드] 쿼리 실행 없이 저장된 과거 데이터를 즉시 렌더링합니다.")
+            st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+        else:
+            try:
+                df = run_sql_query(auto_sql)
+                st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
+                st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+                if nl_question.strip():
+                    active_filter_text = nl_question.strip()
+            except Exception as e:
+                df = raw_df
 
     with tab_kw:
         c1, c2 = st.columns([3, 1])
         kw_input = c1.text_input("검색 키워드 입력 (쉼표 `,` 구분, 예: `선물하기, High, 장바구니`)", value="", key="kw_q_input")
         match_type = c2.radio("조건", options=["OR (하나라도 포함)", "AND (모두 포함)"], horizontal=True)
-        if kw_input.strip():
+        if not is_history_loaded and kw_input.strip():
             df = filter_by_keywords(raw_df, kw_input, match_all=match_type.startswith("AND"))
             active_filter_text = f"키워드({kw_input.strip()})"
         st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
