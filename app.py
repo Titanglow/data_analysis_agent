@@ -1029,7 +1029,6 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
     p_c1, p_c2 = st.columns(2)
     with p_c1:
-        # 이력에서 불러온 경우 엑셀/워드 바이트가 없을 수 있음 (재생성 필요 시 생략)
         if res_data.get("excel_bytes"):
             st.download_button(
                 label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
@@ -1155,7 +1154,6 @@ def render_agent_analysis_section(
         if rag_knowledge_text:
             btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
 
-        # [New] 북마크(폴더) 지정 입력칸
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
             run_clicked = st.button(btn_label, type="primary", use_container_width=True)
@@ -1275,7 +1273,6 @@ def render_agent_analysis_section(
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
 
-            # [New] 북마크 히스토리 자동 저장
             save_to_history_bookmark(
                 folder_name=st.session_state.get("bookmark_folder_name", ""),
                 file_name=active_file_name,
@@ -1313,7 +1310,6 @@ def render_agent_analysis_section(
 
         st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
 
-        # 엑셀/워드 바이트가 없으면(히스토리 로드 시) 다시 생성
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
             for m in display_models:
@@ -1858,7 +1854,7 @@ with st.sidebar:
 
     st.divider()
 
-    with st.expander("📜 과거 분석 기록 불러오기", expanded=False):
+    with st.expander("📜 과거 분석 기록 북마크 불러오기", expanded=False):
         history_real = load_history_bookmarks(HISTORY_FILE_PATH_REAL)
         history_sample = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
 
@@ -1884,10 +1880,10 @@ with st.sidebar:
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)
 
-                        # [해결] to_numeric을 직접 쓰지 않고 convert_dtypes로 자동 추론하게 하여 에러 100% 방지
+                        # [해결] convert_dtypes()로 숫자를 유연하게 변환한 후, 요약표 생성 전 object로 변경해 빈칸(fillna) 에러 완전 차단
                         df_restored = pd.DataFrame(chosen["target_df"]).convert_dtypes()
                         st.session_state["last_analyzed_df"] = df_restored
-                        st.session_state["last_summary_df"] = df_restored.describe(include="all").fillna("")
+                        st.session_state["last_summary_df"] = df_restored.astype(object).describe(include="all").fillna("")
 
                         res_aux = {}
                         for k, v in chosen.get("aux_sheets", {}).items():
@@ -2089,7 +2085,8 @@ else:
                 )
 
     target_df = df if len(df) > 0 else raw_df
-    summary_df = target_df.describe(include="all").fillna("")
+    # [수정] 통계표(summary_df) 생성 시에도 에러가 나지 않도록 유연하게 object 변환 처리
+    summary_df = target_df.astype(object).describe(include="all").fillna("")
     st.divider()
 
     render_visualization_fragment(target_df, aux_sheets, defect_threshold)
