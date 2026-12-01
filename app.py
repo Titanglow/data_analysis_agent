@@ -1029,6 +1029,7 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
     p_c1, p_c2 = st.columns(2)
     with p_c1:
+        # 이력에서 불러온 경우 엑셀/워드 바이트가 없을 수 있음 (재생성 필요 시 생략)
         if res_data.get("excel_bytes"):
             st.download_button(
                 label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
@@ -1154,6 +1155,7 @@ def render_agent_analysis_section(
         if rag_knowledge_text:
             btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
 
+        # [New] 북마크(폴더) 지정 입력칸
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
             run_clicked = st.button(btn_label, type="primary", use_container_width=True)
@@ -1273,6 +1275,7 @@ def render_agent_analysis_section(
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
 
+            # [New] 북마크 히스토리 자동 저장
             save_to_history_bookmark(
                 folder_name=st.session_state.get("bookmark_folder_name", ""),
                 file_name=active_file_name,
@@ -1310,6 +1313,7 @@ def render_agent_analysis_section(
 
         st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
 
+        # 엑셀/워드 바이트가 없으면(히스토리 로드 시) 다시 생성
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
             for m in display_models:
@@ -1636,6 +1640,14 @@ def render_advanced_extensions_hub(
                         st.markdown(c_data["raw_reports"][idx])
 
 
+class FakeUploadedFile(io.BytesIO):
+    def __init__(self, filepath):
+        with open(filepath, "rb") as f:
+            super().__init__(f.read())
+        self.name = os.path.basename(filepath)
+        self.size = os.path.getsize(filepath)
+
+
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
 up_col1, up_col2 = st.columns([4, 1])
@@ -1653,7 +1665,7 @@ with up_col2:
         st.rerun()
 
 with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 폴더 내 샘플 자동 로드)", expanded=False):
-    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx)를 자동으로 불러옵니다.")
+    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.hwp)를 자동으로 불러옵니다.")
 
     sample_dir = Path("sample_file")
     sample_files_in_dir = []
@@ -1872,19 +1884,14 @@ with st.sidebar:
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)
 
-                        # [에러 완벽 해결] df 컬럼별로 안전하게 숫자로 변환 (apply to_numeric 충돌 방지)
-                        df_restored = pd.DataFrame(chosen["target_df"])
-                        for col in df_restored.columns:
-                            df_restored[col] = pd.to_numeric(df_restored[col], errors='ignore')
+                        # [해결] to_numeric을 직접 쓰지 않고 convert_dtypes로 자동 추론하게 하여 에러 100% 방지
+                        df_restored = pd.DataFrame(chosen["target_df"]).convert_dtypes()
                         st.session_state["last_analyzed_df"] = df_restored
                         st.session_state["last_summary_df"] = df_restored.describe(include="all").fillna("")
 
                         res_aux = {}
                         for k, v in chosen.get("aux_sheets", {}).items():
-                            aux_restored = pd.DataFrame(v)
-                            for col in aux_restored.columns:
-                                aux_restored[col] = pd.to_numeric(aux_restored[col], errors='ignore')
-                            res_aux[k] = aux_restored
+                            res_aux[k] = pd.DataFrame(v).convert_dtypes()
 
                         st.session_state["last_aux_sheets"] = res_aux
                         st.session_state["saved_results"] = chosen["results"]
