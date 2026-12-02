@@ -2004,17 +2004,22 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    run_type = st.radio("실행 방식 선택", options=["다중 모델 동시 비교 (PoC)", "단일 모델 실행"], index=0)
+    # 1. 단일 모델 실행이 기본값으로 선택되도록 index=1로 수정
+    run_type = st.radio("실행 방식 선택", options=["다중 모델 동시 비교 (PoC)", "단일 모델 실행"], index=1)
+
+    # 3. 다중 모델 비교 시 사내 보안 경고 팝업 띄우기
+    if run_type == "다중 모델 동시 비교 (PoC)":
+        st.warning("⚠️ 사내 서버(Linux)에서는 보안상 외부 API(Groq, Gemini) 호출이 차단되어 있습니다. 향후 API Key 입력 기능 추가 시 사용 가능합니다.")
 
     if run_type == "단일 모델 실행":
         selected_models = [
-            st.selectbox("사용할 AI 모델", options=list(MODEL_LABELS.keys()), format_func=lambda x: MODEL_LABELS[x])
+            st.selectbox("사용할 AI 모델", options=list(MODEL_LABELS.keys()), index=list(MODEL_LABELS.keys()).index("local_ollama"), format_func=lambda x: MODEL_LABELS[x])
         ]
     else:
         selected_models = st.multiselect(
             "비교할 AI 모델들을 선택하세요 (병렬 동시 실행)",
             options=list(MODEL_LABELS.keys()),
-            default=["cloud_groq", "cloud_gemini", "local_ollama"],
+            default=["local_ollama"],  # 2. 다중 모델의 기본값도 로컬 Ollama로 고정
             format_func=lambda x: MODEL_LABELS[x],
         )
 
