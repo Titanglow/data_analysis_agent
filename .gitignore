@@ -1,4 +1,4 @@
-# 1. 보안 파일 (API 키 절대 업로드 금지)
+# 1. 보안 파일 (API 키 절대 업로드 금지 - 필수!)
 .env
 *.env
 
@@ -15,3 +15,13 @@ __pycache__/
 input_data/*
 !input_data/sample_data.csv
 output/*
+
+# 5. DB 및 분석 이력 (개인 기록 보호)
+history_*.json
+*.db
+sample_analysis.db
+internal_analysis.db
+
+# 6. 임시 및 백업 폴더
+temp/
+backup/
