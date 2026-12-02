@@ -193,7 +193,7 @@ def reset_all_inputs_and_files():
     st.session_state["history_view_mode"] = False
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
-            st.session_state[k] = ""
+            del st.session_state[k]
 
 
 def get_file_type_badge(filename: str) -> tuple[str, str]:
