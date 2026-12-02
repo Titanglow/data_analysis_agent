@@ -2025,14 +2025,39 @@ with st.sidebar:
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
-    defect_threshold = st.slider(
-        "사내 관리 기준값 / 임계치 (%)",
-        min_value=0.5,
-        max_value=50.0,
-        value=float(DEFAULT_DEFECT_THRESHOLD),
-        step=0.5,
-        help="제조 데이터는 '허용 불량률(%)', TC/일반 문서는 '컬럼별 허용 미기입률(%) 및 주요 분류 기준 비중(%)'으로 즉시 적용됩니다.",
-    )
+    defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
+
+    # --- 🟢 [신규 추가] 스마트 품질 분석 및 임계치 자동 조정 로직 ---
+    # (주의: fail_rate_val과 na_rate_val 변수는 실제 분석 결과 데이터에서 가져와야 합니다.
+    # 만약 app.py 해당 라인 윗단에서 계산된 값이 없다면, 상태 변수(st.session_state) 등을 연동하세요.)
+
+    # UI 시연 및 테스트를 위한 더미 변수 (추후 실제 분석 결과 변수로 교체 필요)
+    fail_rate_val = 90.0
+    na_rate_val = 100.0
+
+    # 1. N/A 또는 Fail이 극단적으로 높을 때 (100%) -> 기준치 자동 100% 상향 (환각 방지)
+    if fail_rate_val == 100.0 or na_rate_val == 100.0:
+        st.info("💡 [초기화/비정상 감지] Fail 또는 N/A가 100%입니다. 환각(Hallucination) 방지를 위해 내부 기준값을 임시로 100%로 상향 조정합니다.")
+        # 내부 로직(분석용) 임계치를 100으로 덮어써서 에이전트가 뻗지 않게 만듦
+        defect_threshold = 100
+
+        # 2. Fail 비율이 70% 이상 99% 이하일 때 -> AI 원인 집중 분석 팝업 띄우기
+    elif fail_rate_val >= 70.0:
+        st.error(f"🚨 [사내 기준 초과] 현재 Fail 비율({fail_rate_val}%)이 비정상적으로 높습니다.")
+
+        # 버튼을 누르면 AI 비서 챗봇에 자동으로 분석 프롬프트를 쏴줍니다.
+        if st.button("🔍 AI 원인 집중 분석 실행 (N/A 제외)"):
+            analysis_prompt = """
+                현재 데이터 검증 결과, Fail 비율이 70%를 초과했습니다. 아래 규칙에 따라 원인을 정밀 분석해 주세요.
+                1. 'N/A' 또는 '미실행' 항목은 아직 테스트 전 상태이므로 결함(이슈) 원인에서 완전히 제외할 것.
+                2. 값이 아예 없는 '빈칸(Blank)' 데이터는 누락된 심각한 결함으로 간주하여 우선 분석할 것.
+                3. 주로 어느 모듈이나 기능에서 Fail이 집중되었는지 핵심만 3줄 이내로 요약할 것.
+                """
+
+            # 사용자 채팅 입력창(nl_q_input)에 프롬프트를 자동으로 채우고, 챗봇 팝업창을 엽니다.
+            st.session_state["nl_q_input"] = analysis_prompt
+            st.session_state["chat_popup_mode"] = True
+            st.rerun()
     st.caption(
         f"현재 기준: **{defect_threshold}%** "
         f"(바꾸면 상단 판정 배너·통계표·엑셀/워드 `자동 판정 요약`이 즉시 **{defect_threshold}%** 기준으로 변경됩니다)"
