@@ -1235,13 +1235,16 @@ def render_agent_analysis_section(
 
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
-            # 🟢  분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
             # 🟢 버튼 클릭 즉시 잠금 상태(is_analyzing=True)로 만들고 새로고침
-            def _start_analysis():
+            # 🟢 [AS 수정] 스트림릿 실행 취소(먹통) 버그 해결을 위한 2단계(플래그) 실행 트리거 도입
+            def _lock_ui_and_trigger():
                 st.session_state["is_analyzing"] = True
+                st.session_state["do_analysis_run"] = True
 
-            run_clicked = st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_start_analysis)
+            st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_lock_ui_and_trigger)
 
+            # 버튼 클릭 신호가 증발하지 않도록 세션에서 강제로 꺼내옵니다.
+            run_clicked = st.session_state.pop("do_analysis_run", False)
         with bm_col2:
             # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
             # 🟢 실무/샘플 데이터 분리
