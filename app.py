@@ -13,7 +13,6 @@ import pandas as pd
 import plotly.express as px
 
 # ----------------- 분리된 커스텀 UI 및 로직 모듈 임포트 -----------------
-# 🟢 경로를 원래 아키텍처대로 'data_agent/ui/' 로 원복합니다.
 from data_agent.ui.components import (
     _build_compact_sample_str,
     get_file_type_badge,
@@ -31,7 +30,10 @@ from data_agent.ui.chatflow import (
     render_chat_messenger_ui,
     render_floating_popup_chat_window,
     export_consistency_benchmark_to_docx,
-    show_model_visual_popup
+    show_model_visual_popup,
+    render_visualization_fragment,
+    render_agent_analysis_section,
+    render_advanced_extensions_hub
 )
 
 from data_agent.config import (
@@ -791,6 +793,7 @@ else:
     summary_df = target_df.astype(object).describe(include="all").fillna("")
     st.divider()
 
+    # 🟢 [AS 수정] `app.py` 최하단에 분리했던 3개의 UI 함수들을 명확히 호출해줍니다.
     render_visualization_fragment(target_df, aux_sheets, defect_threshold)
     st.divider()
     render_agent_analysis_section(
