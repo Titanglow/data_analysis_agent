@@ -93,7 +93,8 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
         color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
             "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
         )
-        or_likes = [f'"{col}" LIKE '%{color_kw}%'' for col in df.columns]
+        # 🟢 수정: 홑따옴표가 충돌하지 않도록 쌍따옴표 사용
+        or_likes = [f"\"{col}\" LIKE '%{color_kw}%'" for col in df.columns]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -103,11 +104,14 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
         ]
         if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            conds = [f'UPPER("{c}") LIKE '%NOT RUN%' OR "{c}" LIKE '%미실행%'' for c in check_cols]
+            # 🟢 [AS 수정] 파이썬 f-string 따옴표 충돌(Syntax Error) 해결 (전체 쌍따옴표로 감싸기)
+            conds = [f"UPPER(\"{c}\") LIKE '%NOT RUN%' OR \"{c}\" LIKE '%미실행%'" for c in check_cols]
         elif "n/a" in q_without_limit.lower():
-            conds = [f'UPPER("{c}") = \'N/A\'' for c in check_cols]
+            # 🟢 [AS 수정] 파이썬 f-string 따옴표 충돌(Syntax Error) 해결
+            conds = [f"UPPER(\"{c}\") = 'N/A'" for c in check_cols]
         else:
-            conds = [f'"{c}" = \'-\' OR "{c}" = \'\' OR "{c}" LIKE '%[빈칸%'' for c in check_cols]
+            # 🟢 [AS 수정] 파이썬 f-string 따옴표 충돌(Syntax Error) 해결
+            conds = [f"\"{c}\" = '-' OR \"{c}\" = '' OR \"{c}\" LIKE '%[빈칸%'" for c in check_cols]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -129,10 +133,12 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     where_clauses = []
     for col, vals in col_matches.items():
         if is_negation:
-            and_not = " AND ".join(f'"{col}" NOT LIKE '%{v}%'' for v in vals)
+            # 🟢 [AS 수정] 파이썬 f-string 따옴표 충돌 해결
+            and_not = " AND ".join(f"\"{col}\" NOT LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({and_not})")
         else:
-            or_part = " OR ".join(f'"{col}" LIKE '%{v}%'' for v in vals)
+            # 🟢 [AS 수정] 파이썬 f-string 따옴표 충돌 해결
+            or_part = " OR ".join(f"\"{col}\" LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({or_part})")
 
     nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
@@ -678,7 +684,6 @@ def export_consistency_benchmark_to_docx(
         zf.writestr("_rels/.rels", rels_xml)
         zf.writestr("word/document.xml", doc_xml)
     return buf.getvalue()
-
 
 @st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
 def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
