@@ -1,7 +1,12 @@
+import io
 import os
 import re
 import json
 import sqlite3
+import zipfile
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
 from datetime import datetime
@@ -12,13 +17,14 @@ import pandas as pd
 import plotly.express as px
 
 # ----------------- 분리된 커스텀 UI 및 로직 모듈 임포트 -----------------
-from data_agent.ui.components import (
+# 🟢 [AS 수정] 사용자님이 'ui' 폴더를 최상단(root)에 만드셨으므로 경로를 수정합니다.
+from ui.components import (
     _build_compact_sample_str,
     get_file_type_badge,
     build_pipeline_status_html,
     style_dataframe_with_colors
 )
-from data_agent.ui.chatflow import (
+from ui.chatflow import (
     _detect_mentioned_columns,
     build_smart_sql,
     generate_smart_assistant_question,
@@ -198,7 +204,6 @@ def reset_all_inputs_and_files():
         if k in st.session_state:
             del st.session_state[k]
 
-import io
 class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
         with open(filepath, "rb") as f:
@@ -934,6 +939,15 @@ def render_advanced_extensions_hub(
                     with col_ui:
                         st.markdown(f"**■ {idx + 1}회차 원문**")
                         st.markdown(c_data["raw_reports"][idx])
+
+
+class FakeUploadedFile(io.BytesIO):
+    def __init__(self, filepath):
+        with open(filepath, "rb") as f:
+            super().__init__(f.read())
+        self.name = os.path.basename(filepath)
+        self.size = os.path.getsize(filepath)
+
 
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
