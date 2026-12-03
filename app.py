@@ -1224,7 +1224,7 @@ def render_agent_analysis_section(
 
     render_related_links_box(target_df)
 
-    # 🟢 [수정 1] 앱 상단이나 세션 어딘가에 is_analyzing 값이 없다면 에러가 날 수 있으므로 기본값 False로 가져옵니다.
+    # 🟢 앱 상단이나 세션 어딘가에 is_analyzing 값이 없다면 에러가 날 수 있으므로 기본값 False로 가져옵니다.
     is_analyzing = st.session_state.get("is_analyzing", False)
 
     btn_c1, btn_c2 = st.columns([3, 1])
@@ -1235,8 +1235,8 @@ def render_agent_analysis_section(
 
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
-            # 🟢 [수정 2] 분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
-            # 🟢 [AS 수정] 버튼 클릭 즉시 잠금 상태(is_analyzing=True)로 만들고 화면을 새로고침하는 콜백 함수 연결
+            # 🟢  분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
+            # 🟢 버튼 클릭 즉시 잠금 상태(is_analyzing=True)로 만들고 새로고침
             def _start_analysis():
                 st.session_state["is_analyzing"] = True
 
@@ -1244,7 +1244,7 @@ def render_agent_analysis_section(
 
         with bm_col2:
             # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
-            # 🟢 [AS 수정] 실무 데이터 모드일 때는 실무 기록만, 샘플 모드일 때는 샘플 기록만 불러오기
+            # 🟢 실무/샘플 데이터 분리
             all_hist = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE) if st.session_state.get('use_sample_data') else load_history_bookmarks(HISTORY_FILE_PATH_REAL)
             existing_folders = sorted(list(dict.fromkeys(h["folder"] for h in all_hist if h["folder"] != "기타")))
             folder_opts = ["기타"] + existing_folders + ["+ 새 폴더 직접 입력..."]
@@ -1253,7 +1253,7 @@ def render_agent_analysis_section(
             default_f = st.session_state.get("bookmark_folder_name", "기타")
             idx = folder_opts.index(default_f) if default_f in folder_opts else 0
 
-            # 🟢 [수정 3] selectbox(콤보박스)에 disabled 옵션을 줘서 분석 중 폴더 변경 방지!
+            # 🟢selectbox(콤보박스)에 disabled 옵션을 줘서 분석 중 폴더 변경 방지!
             selected_opt = st.selectbox(
                 "📂 북마크 폴더 지정",
                 options=folder_opts,
@@ -1271,7 +1271,7 @@ def render_agent_analysis_section(
                     disabled=is_analyzing
                 )
             else:
-                # 🟢 [수정 4] 기존 폴더를 선택했을 경우, 텍스트창을 '입력 잠금' 상태로 확실히 보여주어 타이핑 방지
+                # 🟢 기존 폴더를 선택했을 경우, 텍스트창을 '입력 잠금' 상태로 확실히 보여주어 타이핑 방지
                 _ = st.text_input(
                     "새 폴더명 입력:",
                     value="(목록에서 선택됨)",
@@ -1281,7 +1281,7 @@ def render_agent_analysis_section(
                 st.session_state["bookmark_folder_name"] = selected_opt
 
     with btn_c2:
-        # 🟢 [수정 5] 분석 중일 때 초기화 버튼을 누르는 것도 방지
+        # 🟢 분석 중일 때 초기화 버튼을 누르는 것도 방지
         if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
             reset_all_inputs_and_files()
             st.rerun()
@@ -1290,7 +1290,7 @@ def render_agent_analysis_section(
         if not selected_models:
             st.warning("좌측 사이드바에서 최소 1개 이상의 모델을 선택해주세요.")
         else:
-            # 🟢 [수정 6] 분석이 시작되면 세션 상태를 True로 변경
+            # 🟢  분석이 시작되면 세션 상태를 True로 변경
             analyzed_at_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
 
@@ -1836,6 +1836,8 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
         st.warning("지원하지 않는 포맷입니다. (Excel, CSV, DOCX만 메인 데이터로 지원)")
 
 if uploaded_files:
+    # 🟢 파일 업로드 시 샘플 모드 강제 해제
+    st.session_state['use_sample_data'] = False
     st.session_state["use_sample_data"] = False
     st.session_state["history_view_mode"] = False
     grouped_files: dict[str, list] = {}
@@ -2072,7 +2074,15 @@ with st.sidebar:
     defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
 
     # (주의) 아래 current_fail_rate는 이전 코드에서 계산된 실제 변수명으로 맞춰주세요.
-    fail_rate_val = st.session_state.get("current_fail_rate", 75.0)
+    # 🟢 더미(75.0%)가 아니라 현재 분석된 데이터의 실제 Fail 비율 계산
+    fail_rate_val = 0.0
+    if 'target_df' in locals() and target_df is not None and len(target_df) > 0:
+        if "불량수" in target_df.columns and "생산량" in target_df.columns:
+            _p_sum = target_df["생산량"].sum()
+            fail_rate_val = round((target_df["불량수"].sum() / _p_sum * 100), 1) if _p_sum > 0 else 0.0
+        else:
+            _f_cnt = sum(1 for c in target_df.columns for v in target_df[c].astype(str) if 'FAIL' in v.upper() or '빨강' in v or '확인 필요' in v)
+            fail_rate_val = min(100.0, round((_f_cnt / len(target_df)) * 100, 1))
 
     # Fail 비율이 70% 이상일 때만 경고 및 버튼 표시
     if fail_rate_val >= 70.0:
