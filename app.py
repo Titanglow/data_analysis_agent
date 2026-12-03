@@ -1236,11 +1236,16 @@ def render_agent_analysis_section(
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
             # 🟢 [수정 2] 분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
-            run_clicked = st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing)
+            # 🟢 [AS 수정] 버튼 클릭 즉시 잠금 상태(is_analyzing=True)로 만들고 화면을 새로고침하는 콜백 함수 연결
+            def _start_analysis():
+                st.session_state["is_analyzing"] = True
+
+            run_clicked = st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_start_analysis)
 
         with bm_col2:
             # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
-            all_hist = load_history_bookmarks(HISTORY_FILE_PATH_REAL) + load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
+            # 🟢 [AS 수정] 실무 데이터 모드일 때는 실무 기록만, 샘플 모드일 때는 샘플 기록만 불러오기
+            all_hist = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE) if st.session_state.get('use_sample_data') else load_history_bookmarks(HISTORY_FILE_PATH_REAL)
             existing_folders = sorted(list(dict.fromkeys(h["folder"] for h in all_hist if h["folder"] != "기타")))
             folder_opts = ["기타"] + existing_folders + ["+ 새 폴더 직접 입력..."]
 
@@ -1286,7 +1291,6 @@ def render_agent_analysis_section(
             st.warning("좌측 사이드바에서 최소 1개 이상의 모델을 선택해주세요.")
         else:
             # 🟢 [수정 6] 분석이 시작되면 세션 상태를 True로 변경
-            st.session_state["is_analyzing"] = True
             analyzed_at_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
 
@@ -2061,7 +2065,6 @@ with st.sidebar:
             format_func=lambda x: MODEL_LABELS[x]
         )
         selected_models = [selected_model_single]
-
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
