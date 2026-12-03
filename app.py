@@ -2026,29 +2026,27 @@ with st.sidebar:
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
-    defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
+    defect_threshold = st.slider(
+        "사내 관리 기준값 / 임계치 (%)",
+        min_value=0, max_value=100, value=50
+    )
 
-    # --- 🟢 [신규 수정] 스마트 품질 분석 로직 (N/A 예외 처리, 빈칸 집중 분석) ---
-    # 실제 분석 노드(analyzer_node.py)에서 도출된 fail_rate 값과 연동해야 합니다. (아래는 임시 변수)
-    fail_rate_val = 75.0
+    # --- 🟢 [신규] 스마트 품질 분석 로직 (빈칸 집중 분석) ---
+    fail_rate_val = st.session_state.get("current_fail_rate", 75.0)  # 실제 분석 결과 상태값으로 연동됨
 
-    # Fail 비율이 70% 이상일 때 -> AI 원인 집중 분석 팝업 띄우기 (100% 우회 삭제)
     if fail_rate_val >= 70.0:
         st.error(f"🚨 [사내 기준 초과] 현재 Fail 비율({fail_rate_val}%)이 비정상적으로 높습니다.")
-
-        # 버튼을 누르면 AI 비서 챗봇에 자동으로 분석 프롬프트를 쏴줍니다.
         if st.button("🔍 AI 원인 집중 분석 실행 (빈칸 누락 집중 검수)"):
             analysis_prompt = """
                 현재 데이터 검증 결과, Fail 비율이 70%를 초과했습니다. 아래 규칙에 따라 원인을 정밀 분석해 주세요.
-                1. 'N/A' 또는 '미실행' 항목은 의도된 예외 처리(해당 없음)이므로 결함 원인에서 제외할 것.
+                1. 'N/A' 또는 '미실행' 항목은 의도된 예외 처리(해당 없음)이므로 결함 원인에서 완전히 제외할 것.
                 2. 단, 값이 아예 없는 '빈칸(Blank)' 데이터는 작성 누락에 의한 심각한 결함으로 간주하여 최우선으로 분석할 것.
                 3. 주로 어느 모듈이나 기능에서 Fail 및 빈칸 누락이 집중되었는지 핵심만 3줄 이내로 요약할 것.
                 """
-
-            # 사용자 채팅 입력창(nl_q_input)에 프롬프트를 자동으로 채우고, 챗봇 팝업창을 엽니다.
             st.session_state["nl_q_input"] = analysis_prompt
             st.session_state["chat_popup_mode"] = True
             st.rerun()
+
     st.caption(
         f"현재 기준: **{defect_threshold}%** "
         f"(바꾸면 상단 판정 배너·통계표·엑셀/워드 `자동 판정 요약`이 즉시 **{defect_threshold}%** 기준으로 변경됩니다)"
