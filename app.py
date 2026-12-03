@@ -2004,47 +2004,55 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    # 1. 단일 모델 실행이 기본값으로 선택되도록 index=1로 수정
+    # 실행 방식 1(단일 모델)을 기본값으로 고정
     run_type = st.radio("실행 방식 선택", options=["다중 모델 동시 비교 (PoC)", "단일 모델 실행"], index=1)
 
-    # 3. 다중 모델 비교 시 사내 보안 경고 팝업 띄우기
     if run_type == "다중 모델 동시 비교 (PoC)":
-        st.warning("⚠️ 사내 서버(Linux)에서는 보안상 외부 API(Groq, Gemini) 호출이 차단되어 있습니다. 향후 API Key 입력 기능 추가 시 사용 가능합니다.")
+        st.warning('⚠️ 사내 서버(Linux)에서는 보안상 외부 API(Groq, Gemini) 호출이 차단되어 있습니다. 향후 API Key 입력 기능 추가 시 사용 가능합니다.')
 
-    if run_type == "단일 모델 실행":
-        selected_models = [
-            st.selectbox("사용할 AI 모델", options=list(MODEL_LABELS.keys()), index=list(MODEL_LABELS.keys()).index("local_ollama"), format_func=lambda x: MODEL_LABELS[x])
-        ]
-    else:
+    st.markdown("---")
+    st.markdown("##### ⚙️ 분석 AI 모델 선택")
+
+    if run_type == "다중 모델 동시 비교 (PoC)":
         selected_models = st.multiselect(
-            "비교할 AI 모델들을 선택하세요 (병렬 동시 실행)",
-            options=list(MODEL_LABELS.keys()),
-            default=["local_ollama"],  # 2. 다중 모델의 기본값도 로컬 Ollama로 고정
-            format_func=lambda x: MODEL_LABELS[x],
+            "비교하실 AI 모델(들)을 선택하세요! (병렬 동시 실행)",
+            options=list(MODEL_LABELS.keys()) if 'MODEL_LABELS' in globals() else ["cloud_groq", "cloud_gemini", "local_ollama"],
+            default=["local_ollama"]
         )
+    else:
+        # 단일 모델일 경우 로컬 모델이 기본 선택되도록 고정
+        selected_model_single = st.selectbox(
+            "사용할 AI 모델",
+            options=list(MODEL_LABELS.keys()) if 'MODEL_LABELS' in globals() else ["cloud_groq", "cloud_gemini", "local_ollama"],
+            index=2 # local_ollama가 세 번째 옵션인 경우 index=2 (에러 시 index=0으로 변경)
+        )
+        selected_models = [selected_model_single]
 
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
-    defect_threshold = st.slider(
-        "사내 관리 기준값 / 임계치 (%)",
-        min_value=0, max_value=100, value=50
-    )
 
-    # --- 🟢 [신규] 스마트 품질 분석 로직 (빈칸 집중 분석) ---
-    fail_rate_val = st.session_state.get("current_fail_rate", 75.0)  # 실제 분석 결과 상태값으로 연동됨
+    defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
 
+    # (주의) 아래 current_fail_rate는 이전 코드에서 계산된 실제 변수명으로 맞춰주세요.
+    fail_rate_val = st.session_state.get("current_fail_rate", 75.0)
+
+    # Fail 비율이 70% 이상일 때만 경고 및 버튼 표시
     if fail_rate_val >= 70.0:
         st.error(f"🚨 [사내 기준 초과] 현재 Fail 비율({fail_rate_val}%)이 비정상적으로 높습니다.")
+
+        # ▼ [무한루프 주의] st.rerun()은 반드시 이 if st.button() 내부에 있어야 합니다! ▼
         if st.button("🔍 AI 원인 집중 분석 실행 (빈칸 누락 집중 검수)"):
             analysis_prompt = """
-                현재 데이터 검증 결과, Fail 비율이 70%를 초과했습니다. 아래 규칙에 따라 원인을 정밀 분석해 주세요.
-                1. 'N/A' 또는 '미실행' 항목은 의도된 예외 처리(해당 없음)이므로 결함 원인에서 완전히 제외할 것.
-                2. 단, 값이 아예 없는 '빈칸(Blank)' 데이터는 작성 누락에 의한 심각한 결함으로 간주하여 최우선으로 분석할 것.
-                3. 주로 어느 모듈이나 기능에서 Fail 및 빈칸 누락이 집중되었는지 핵심만 3줄 이내로 요약할 것.
-                """
+            현재 데이터 검증 결과, Fail 비율이 70%를 초과했습니다. 아래 규칙에 따라 분석해 주세요.
+            1. 'N/A' 또는 '미실행' 항목은 예외 처리이므로 결함 원인에서 제외.
+            2. 단, '빈칸(Blank)' 데이터는 작성 누락 결함이므로 최우선 분석.
+            3. 어느 모듈에서 Fail 및 빈칸 누락이 집중되었는지 3줄 이내 요약.
+            """
             st.session_state["nl_q_input"] = analysis_prompt
             st.session_state["chat_popup_mode"] = True
+
+            # 버튼이 클릭되었을 때만 딱 1번 새로고침 되도록 강제 통제 (무한루프 차단)
             st.rerun()
 
     st.caption(
