@@ -191,6 +191,7 @@ def reset_all_inputs_and_files():
     st.session_state["selected_sample_data_file"] = None
     st.session_state["bookmark_folder_name"] = "기타"
     st.session_state["history_view_mode"] = False
+    st.session_state["is_analyzing"] = False
     for k in ["nl_q_input", "kw_q_input"]:
         if k in st.session_state:
             del st.session_state[k]
@@ -1401,6 +1402,8 @@ def render_agent_analysis_section(
                 pipeline_logs=logs
             )
 
+            st.session_state["is_analyzing"] = False
+
             st.rerun()
 
     saved = st.session_state.get("saved_results", {})
@@ -2045,15 +2048,17 @@ with st.sidebar:
     if run_type == "다중 모델 동시 비교 (PoC)":
         selected_models = st.multiselect(
             "비교하실 AI 모델(들)을 선택하세요! (병렬 동시 실행)",
-            options=list(MODEL_LABELS.keys()) if 'MODEL_LABELS' in globals() else ["cloud_groq", "cloud_gemini", "local_ollama"],
-            default=["local_ollama"]
+            options=list(MODEL_LABELS.keys()),
+            default=["local_ollama"],
+            format_func=lambda x: MODEL_LABELS[x]  # 🟢이모티콘
         )
     else:
         # 단일 모델일 경우 로컬 모델이 기본 선택되도록 고정
         selected_model_single = st.selectbox(
             "사용할 AI 모델",
-            options=list(MODEL_LABELS.keys()) if 'MODEL_LABELS' in globals() else ["cloud_groq", "cloud_gemini", "local_ollama"],
-            index=2 # local_ollama가 세 번째 옵션인 경우 index=2 (에러 시 index=0으로 변경)
+            options=list(MODEL_LABELS.keys()),
+            index=list(MODEL_LABELS.keys()).index("local_ollama"),  # 🟢 로컬 기본값 안전하게 지정
+            format_func=lambda x: MODEL_LABELS[x]
         )
         selected_models = [selected_model_single]
 
