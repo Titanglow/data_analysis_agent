@@ -1,22 +1,36 @@
-# app.py
-import io
 import os
 import re
 import json
 import sqlite3
-import zipfile
-import urllib.parse
-import urllib.request
-import xml.etree.ElementTree as ET
 from html import escape
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import streamlit as st
-from data_agent.ui.components import get_file_type_badge, build_pipeline_status_html, style_dataframe_with_colors, _build_compact_sample_str
-from data_agent.ui.chatflow import render_floating_popup_chat_window, render_chat_messenger_ui, export_consistency_benchmark_to_docx, show_model_visual_popup, generate_smart_assistant_question, render_related_links_box
 import pandas as pd
 import plotly.express as px
+
+# ----------------- 분리된 커스텀 UI 및 로직 모듈 임포트 -----------------
+from data_agent.ui.components import (
+    _build_compact_sample_str,
+    get_file_type_badge,
+    build_pipeline_status_html,
+    style_dataframe_with_colors
+)
+from data_agent.ui.chatflow import (
+    _detect_mentioned_columns,
+    build_smart_sql,
+    generate_smart_assistant_question,
+    fetch_related_news_links,
+    render_related_links_box,
+    _filter_within_target_df,
+    _execute_chat_turn,
+    render_chat_messenger_ui,
+    render_floating_popup_chat_window,
+    export_consistency_benchmark_to_docx,
+    show_model_visual_popup
+)
 
 from data_agent.config import (
     PRIMARY_COLOR,
@@ -31,7 +45,6 @@ from data_agent.excel_exporter import (
     export_analysis_to_docx,
     export_combined_analysis_to_docx,
     build_korean_stat_tables,
-    analyze_color_cell_contexts,
     evaluate_threshold_verdict,
     parse_report_into_sections,
     shorten_long_label,
@@ -105,7 +118,6 @@ HISTORY_FILE_PATH_REAL = Path("history_real.json")
 HISTORY_FILE_PATH_SAMPLE = Path("history_sample.json")
 
 import data_agent.tools.data_loader as dl_module
-
 dl_module.DB_PATH = ACTIVE_DB_PATH
 
 current_theme_is_dark = False
@@ -186,14 +198,13 @@ def reset_all_inputs_and_files():
         if k in st.session_state:
             del st.session_state[k]
 
-
+import io
 class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
         with open(filepath, "rb") as f:
             super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
-
 
 def load_history_bookmarks(target_path: Path) -> list:
     if not target_path.exists():
@@ -203,7 +214,6 @@ def load_history_bookmarks(target_path: Path) -> list:
             return json.load(f)
     except:
         return []
-
 
 def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: str, threshold: float, saved_res: dict, target_df: pd.DataFrame, aux_sheets: dict, pipeline_logs: list):
     tgt_path = HISTORY_FILE_PATH_SAMPLE if st.session_state.get("use_sample_data") else HISTORY_FILE_PATH_REAL
@@ -233,13 +243,11 @@ def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: st
     with open(tgt_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
 
-
 def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
     history = load_history_bookmarks(tgt_path)
     history = [h for h in history if h["id"] not in ids_to_delete]
     with open(tgt_path, "w", encoding="utf-8") as f:
         json.dump(history, f, ensure_ascii=False, indent=2)
-
 
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
@@ -302,350 +310,8 @@ def show_admin_dashboard():
                 mime="text/csv",
                 use_container_width=True
             )
-
     elif pwd:
         st.error("비밀번호가 틀렸습니다.")
-
-
-def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
-    if not nl_query or not nl_query.strip():
-        return f"SELECT * FROM {table_name};"
-
-    q = nl_query.strip()
-    if q.replace(" ", "").lower() in ("전체", "전체조회", "전체데이터", "모두조회", "다보여줘", "전체보여줘", "all"):
-        return f"SELECT * FROM {table_name};"
-
-    limit_val = None
-    limit_match = re.search(r"(?:상위\s*|최대\s*|limit\s*)?(\d+)\s*(?:건|개|행|줄)(?:\s*만|\s*조회|\s*보여|\s*출력)?", q, re.IGNORECASE)
-    if not limit_match:
-        limit_match = re.search(r"limit\s+(\d+)", q, re.IGNORECASE)
-    if limit_match:
-        limit_val = int(limit_match.group(1))
-        q_without_limit = (q[:limit_match.start()] + " " + q[limit_match.end():]).strip()
-    else:
-        q_without_limit = q
-
-    order_clause = ""
-    num_cols = df.select_dtypes(include=["number"]).columns.tolist()
-    if any(k in q_without_limit for k in ["높은 순", "높은순", "많은 순", "많은순", "큰 순", "내림차순", "낮은 순", "낮은순", "적은 순", "오름차순", "정렬"]):
-        is_asc = any(k in q_without_limit for k in ["낮은", "적은", "작은", "오름차순", "asc"])
-        direction = "ASC" if is_asc else "DESC"
-        sort_col = next((c for c in df.columns if str(c).lower() in q_without_limit.lower()), None)
-        if sort_col is None and num_cols:
-            for c in num_cols:
-                if ("불량" in q_without_limit and "불량" in str(c)) or ("생산" in q_without_limit and "생산" in str(c)):
-                    sort_col = c
-                    break
-            sort_col = sort_col or num_cols[0]
-        if sort_col:
-            order_clause = f' ORDER BY "{sort_col}" {direction}'
-
-    rem_cleaned = re.sub(
-        r"(전체|조회|해줘|보여줘|찾아줘|출력|데이터|만|에서|중|높은\s*순|많은\s*순|낮은\s*순|적은\s*순|내림차순|오름차순|정렬)",
-        "",
-        q_without_limit,
-    ).strip()
-    if not rem_cleaned and (limit_val is not None or order_clause):
-        sql = f"SELECT * FROM {table_name}{order_clause}"
-        return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
-
-    if any(k in q_without_limit for k in ["빨강", "빨간", "초록", "노랑", "배경", "색상", "색깔"]):
-        color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
-            "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
-        )
-        or_likes = [f'"{col}" LIKE \'%{color_kw}%\'' for col in df.columns]
-        sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
-        return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
-
-    if any(k in q_without_limit.lower() for k in ["미기입", "미기재", "빈칸", "공란", "누락", "미실행", "not run", "n/a"]):
-        mentioned_cols = _detect_mentioned_columns(q_without_limit, list(df.columns))
-        check_cols = mentioned_cols if mentioned_cols else [
-            c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
-        ]
-        if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            conds = [f'UPPER("{c}") LIKE \'%NOT RUN%\' OR "{c}" LIKE \'%미실행%\'' for c in check_cols]
-        elif "n/a" in q_without_limit.lower():
-            conds = [f'UPPER("{c}") = \'N/A\'' for c in check_cols]
-        else:
-            conds = [f'"{c}" = \'-\' OR "{c}" = \'\' OR "{c}" LIKE \'%[빈칸%\'' for c in check_cols]
-        sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
-        return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
-
-    is_negation = any(k in q_without_limit for k in ["빼고", "제외", "아닌", "말고"])
-    col_matches: dict[str, list[str]] = {}
-    str_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
-
-    for col in str_cols:
-        matched_vals = []
-        for val in df[col].dropna().astype(str).unique():
-            val_clean = re.sub(r"\s*\[[^\]]+\]", "", str(val)).strip()
-            if not val_clean or val_clean == "-" or len(val_clean) > 45:
-                continue
-            if val_clean.lower() in q_without_limit.lower() or f"{val_clean}{col}".lower() in q_without_limit.lower():
-                matched_vals.append(val_clean)
-        if matched_vals:
-            col_matches[col] = list(dict.fromkeys(matched_vals))
-
-    where_clauses = []
-    for col, vals in col_matches.items():
-        if is_negation:
-            and_not = " AND ".join(f'"{col}" NOT LIKE \'%{v}%\'' for v in vals)
-            where_clauses.append(f"({and_not})")
-        else:
-            or_part = " OR ".join(f'"{col}" LIKE \'%{v}%\'' for v in vals)
-            where_clauses.append(f"({or_part})")
-
-    nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
-    if nums and num_cols:
-        target_num = float(nums[0])
-        target_col = next((col for col in num_cols if str(col).lower() in q_without_limit.lower()), None)
-        if target_col is None:
-            for col in num_cols:
-                if ("불량" in q_without_limit and "불량" in str(col)) or ("생산" in q_without_limit and "생산" in str(col)) or ("가동" in q_without_limit and "가동" in str(col)):
-                    target_col = col
-                    break
-        if target_col:
-            num_str = nums[0]
-            op = "="
-            if any(k in q_without_limit for k in ["넘", "초과", "보다 큰", "많은", "높은", ">"]):
-                op = ">=" if "이상" in q_without_limit else ">"
-            elif any(k in q_without_limit for k in ["이상", "부터", ">="]):
-                op = ">="
-            elif any(k in q_without_limit for k in ["미만", "보다 작은", "적은", "낮은", "<"]):
-                op = "<"
-            elif any(k in q_without_limit for k in ["이하", "이내", "까지", "<="]):
-                op = "<="
-            where_clauses.append(f'"{target_col}" {op} {num_str}')
-
-    sql = f"SELECT * FROM {table_name}"
-    if where_clauses:
-        sql += " WHERE " + " AND ".join(where_clauses)
-    sql += order_clause
-    if limit_val is not None:
-        sql += f" LIMIT {limit_val}"
-    sql += ";"
-    return sql
-
-):
-st.session_state["chat_history"].append({"role": "user", "content": user_q})
-
-matched_sub_df = _filter_within_target_df(user_q, target_df)
-
-saved_rep_context = ""
-if st.session_state.get("saved_results"):
-    first_m = next(iter(st.session_state["saved_results"].values()))
-saved_rep_context = f"\n[직전 3번 AI 분석 리포트 요약]\n{first_m.get('report', '')[:1200]}\n"
-
-if len(matched_sub_df) > 0:
-    sub_rows_str = (
-f"\n[질문 조건에 매칭된 행 — 핵심 3건 샘플]\n"
-f"{_build_compact_sample_str(matched_sub_df, max_rows=3)}\n"
-)
-else:
-sub_rows_str = (
-f"\n[현재 조회된 전체 데이터 행 — 핵심 3건 샘플]\n"
-f"{_build_compact_sample_str(target_df, max_rows=3)}\n"
-)
-
-recent_turns = "\n".join(
-f"{'사용자' if m['role'] == 'user' else 'AI비서'}: {m['content'][:250]}"
-for m in st.session_state["chat_history"][-5:-1]
-    )
-scope_desc = f"검색조건('{active_filter_text}') 필터링된 {len(target_df)}건 (전체 원본 {len(raw_df)}건 중)" if active_filter_text else f"전체 {len(target_df)}건"
-
-chat_prompt = f"""당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.
-아래 [파이썬 집계표 (컬럼별 미기입 해당 TC ID 전수 명단 포함)]를 보고 **핵심 결론(해당 TC ID와 Title 등)을 3~6줄 이내의 불릿(- )으로 즉시 답변**하십시오.
-
-[현재 데이터 메모리 범위]: {scope_desc}
-[사내 기준({defect_threshold}%) 판정]: {verdict_now}
-[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]
-{stat_summary_str}
-{sub_rows_str}
-{saved_rep_context}
-[직전 대화 맥락]
-{recent_turns}
-
-[사용자 채팅 질문]
-{user_q}
-"""
-ans_text, ans_el = call_llm(chat_prompt, mode=chat_model, knowledge_context=rag_knowledge_text)
-model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
-
-rag_badge = " + 📚 RAG 사내 지식 연동" if rag_knowledge_text else ""
-final_ans = f"**{model_short}** (`{ans_el}초` · 조회범위: `전체 {len(target_df)}건 전수 확인`{rag_badge})\n\n{ans_text}"
-
-st.session_state["chat_history"].append({
-    "role": "assistant",
-    "content": final_ans,
-    "matched_df": matched_sub_df if len(matched_sub_df) > 0 else None,
-})
-
-
-):
-stat_summary_str = "\n\n".join(
-    f"■ {k}\n{v.to_string(index=False)}"
-    for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
-)
-verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
-has_prev_rep = bool(st.session_state.get("saved_results"))
-filter_badge = f"검색조건('{active_filter_text}') — 총 {len(target_df):,}건 (원본 {len(raw_df):,}건 중)" if active_filter_text else f"전체 {len(target_df):,}건 전수 연동"
-
-top_c1, top_c2, top_c3 = st.columns([2.0, 1.3, 0.7])
-with top_c1:
-    mem_badge = "✅ 3번 리포트 + 미기입 TC ID 전수 명단 연동됨" if has_prev_rep else "📊 전수 데이터·미기입 ID 명단 연동됨"
-if rag_knowledge_text:
-    mem_badge += " + 📚 RAG 사내 지식 연동"
-
-st.markdown(
-    f'<div style="background:#ecfdf5; border:1px solid #10b981; border-radius:8px; padding:8px 12px; font-size:0.82rem; color:#065f46; font-weight:600;">'
-    f'🧠 <b>메모리:</b> {filter_badge} (기준 {defect_threshold}%) | {mem_badge}'
-    f'</div>',
-    unsafe_allow_html=True,
-)
-with top_c2:
-    chat_model = st.selectbox(
-        "구동 AI 엔진 (로컬 보안 기본):",
-        options=["local_ollama", "cloud_groq", "cloud_gemini", "mock"],
-        index=0,
-        format_func=lambda x: MODEL_LABELS.get(x, x),
-        key=f"chat_eng_{key_suffix}",
-        label_visibility="collapsed",
-    )
-with top_c3:
-    b_col1, b_col2 = st.columns(2)
-with b_col1:
-    chat_export_text = "\n\n".join([f"[{'👤 사용자' if m['role'] == 'user' else '🤖 AI 비서'}]\n{m['content']}" for m in st.session_state["chat_history"]])
-st.download_button(
-    label="💾 저장",
-    data=chat_export_text.encode("utf-8"),
-    file_name=f"chat_history_{datetime.now().strftime('%m%d_%H%M')}.txt",
-    mime="text/plain",
-    key=f"dl_chat_{key_suffix}",
-    use_container_width=True,
-    disabled=not bool(st.session_state["chat_history"])
-)
-with b_col2:
-    if
-st.button("🗑️ 비우기", key=f"clear_chat_{key_suffix}", use_container_width=True):
-st.session_state["chat_history"] = []
-st.rerun()
-
-st.caption("⚡ **빠른 질문 칩 (클릭 시 전체 조회 데이터를 전수 검사하여 즉시 답변합니다):**")
-chip_c1, chip_c2, chip_c3, chip_c4 = st.columns(4)
-triggered_q = None
-if chip_c1.button("🔍 컬럼별 미기입 TC ID 명단", key=f"chip1_{key_suffix}", use_container_width=True):
-    triggered_q = f"현재 조회된 {len(target_df)}건 중에서 미기입(빈칸/공란)이 있는 컬럼 이름과, 각 컬럼별로 미기입된 실제 TC ID(및 제목) 목록을 빠짐없이 알려줘."
-if chip_c2.button("📊 상위 집중 항목 요약", key=f"chip2_{key_suffix}", use_container_width=True):
-    triggered_q = f"현재 조회된 {len(target_df)}건에서 사내 기준({defect_threshold}%) 이상이거나 가장 비중이 큰 상위 3개 항목의 건수와 비중을 요약해줘."
-if chip_c3.button("📋 분석 데이터 핵심 5줄 요약", key=f"chip3_{key_suffix}", use_container_width=True):
-    triggered_q = f"현재 분석한 {len(target_df)}건 데이터의 핵심 현황과 주요 분포 특징, 확인 필요 사항을 한눈에 파악할 수 있게 5줄 이내로 깔끔하게 요약해줘."
-if chip_c4.button("🧪 사내 지식 기반 조치 제안", key=f"chip4_{key_suffix}", use_container_width=True):
-    triggered_q = f"업로드된 사내 규정이나 회의록 지식이 있다면 이를 반드시 인용해서, 이 데이터의 취약점에 대한 실무 조치 제안 3가지를 정리해줘."
-
-user_input = st.chat_input(
-    f"전체 {len(target_df):,}건에 대해 질문하세요 (예: Procedure 미기입 1건 무슨 TC야? / Expected Result 미기입 4건 알려줘)...",
-    key=f"chat_in_{key_suffix}",
-)
-
-active_q = triggered_q or user_input
-if active_q:
-    with
-st.spinner(f"전체 {len(target_df):,}건 전수 데이터를 기반으로 답변 생성 중..."):
-_execute_chat_turn(
-    active_q,
-    chat_model,
-    target_df,
-    raw_df,
-    active_filter_text,
-    stat_summary_str,
-    verdict_now,
-    defect_threshold,
-    rag_knowledge_text,
-)
-
-chat_box = st.container(height=chat_height, border=True)
-with chat_box:
-    if
-not st.session_state["chat_history"]:
-with st.chat_message("assistant"):
-    st.markdown(
-        f"안녕하세요! 현재 조회된 **{filter_badge}**의 **전수 미기입 TC ID 명단과 통계표**를 모두 숙지하고 있습니다.\n"
-        f"예: *'Procedure 미기입 1건 무슨 TC야?'*, *'Expected Result 미기입 4건 어느 TC인지 알려줘'*처럼 물어보시면 정확한 TC ID와 표를 즉시 보여드립니다!"
-    )
-for msg in st.session_state["chat_history"]:
-    with
-st.chat_message(msg["role"]):
-st.markdown(msg["content"])
-if msg.get("matched_df") is not None and len(msg["matched_df"]) > 0:
-    st.caption(f"📌 **전체 {len(target_df)}건 중 질문 조건에 정확히 매칭된 행 ({len(msg['matched_df'])}건):**")
-st.dataframe(style_dataframe_with_colors(msg["matched_df"]), use_container_width=True, hide_index=True)
-
-
-):
-with st.container():
-    st.markdown('<div id="floating-chat-marker"></div>', unsafe_allow_html=True)
-
-h_c1, h_c2, h_c3, h_c4 = st.columns([2.2, 0.75, 0.65, 0.75])
-with h_c1:
-    st.markdown(
-        f'<div style="background:#059669; color:white; padding:7px 12px; border-radius:8px; font-weight:700; font-size:0.9rem;">'
-        f'💬 팝업 채팅창 (전체 {len(target_df):,}건 연동)'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-with h_c2:
-    size_label = "🗕 기본폭" if st.session_state.get("chat_popup_wide") else "🔍 폭확대"
-if st.button(size_label, key="float_toggle_wide_btn", use_container_width=True):
-    st.session_state["chat_popup_wide"] = not st.session_state.get("chat_popup_wide", False)
-st.rerun()
-with h_c3:
-    min_label = "➕ 펼치기" if st.session_state.get("chat_popup_minimized") else "➖ 접기"
-if st.button(min_label, key="float_toggle_min_btn", use_container_width=True):
-    st.session_state["chat_popup_minimized"] = not st.session_state.get("chat_popup_minimized", False)
-st.rerun()
-with h_c4:
-    if
-st.button("✖ 닫기", key="float_close_popup_btn", type="primary", use_container_width=True):
-st.session_state["chat_popup_mode"] = False
-st.session_state["chat_popup_minimized"] = False
-st.rerun()
-
-if st.session_state.get("chat_popup_minimized"):
-    st.caption("💡 팝업 채팅창이 최소화되어 있습니다. 우측 상단 **[➕ 펼치기]**를 누르면 대화창이 열립니다.")
-return
-
-st.caption("✨ **배경 화면 잠금 없음:** 이 팝업창을 띄워둔 채로 **마우스 휠을 굴려 뒤쪽 1·2·3번 화면을 자유롭게 위아래로 스크롤**하며 볼 수 있습니다!")
-
-with st.expander(f"📈 팝업 안에서도 [2번 그래프 차트] · [1번 표({len(target_df)}건)] · [3번 리포트] 펼쳐보기 (클릭)", expanded=False):
-    p_t1, p_t2, p_t3 = st.tabs([
-        "📈 2️⃣ 다차원 그래프 차트",
-        f"📋 1️⃣ 조회된 표 ({len(target_df)}건)",
-        "📝 3️⃣ 직전 AI 리포트",
-    ])
-    with p_t1:
-        render_smart_charts(target_df, key_prefix="float_popup_chart", defect_threshold=defect_threshold)
-    with p_t2:
-        st.dataframe(style_dataframe_with_colors(target_df), use_container_width=True, hide_index=True, height=200)
-    with p_t3:
-        saved_res = st.session_state.get("saved_results", {})
-        if saved_res:
-            for m_k, r_v in saved_res.items():
-                st.markdown(f"**■ {MODEL_LABELS.get(m_k, m_k)}**")
-                st.markdown(r_v.get("report", ""))
-        else:
-            st.info("아직 3번 에이전트 분석 실행 전입니다.")
-
-render_chat_messenger_ui(
-    target_df=target_df,
-    raw_df=raw_df,
-    active_filter_text=active_filter_text,
-    aux_sheets=aux_sheets,
-    defect_threshold=defect_threshold,
-    rag_knowledge_text=rag_knowledge_text,
-    key_suffix="floating_popup",
-    chat_height=310,
-)
-
 
 @st.fragment
 def render_visualization_fragment(
@@ -744,7 +410,6 @@ def render_agent_analysis_section(
 
     render_related_links_box(target_df)
 
-    # 🟢 [수정 1] 앱 상단이나 세션 어딘가에 is_analyzing 값이 없다면 에러가 날 수 있으므로 기본값 False로 가져옵니다.
     is_analyzing = st.session_state.get("is_analyzing", False)
 
     btn_c1, btn_c2 = st.columns([3, 1])
@@ -755,25 +420,21 @@ def render_agent_analysis_section(
 
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
-            # 🟢 [수정 2] 분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
-            # 🟢 [AS 수정] 버튼 클릭 즉시 잠금 상태(is_analyzing=True)로 만들고 새로고침
-            def _start_analysis():
+            def _lock_ui_and_trigger():
                 st.session_state["is_analyzing"] = True
+                st.session_state["do_analysis_run"] = True
 
-            run_clicked = st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_start_analysis)
+            st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_lock_ui_and_trigger)
+            run_clicked = st.session_state.pop("do_analysis_run", False)
 
         with bm_col2:
-            # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
-            # 🟢 [AS 수정] 실무/샘플 데이터 분리
             all_hist = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE) if st.session_state.get('use_sample_data') else load_history_bookmarks(HISTORY_FILE_PATH_REAL)
             existing_folders = sorted(list(dict.fromkeys(h["folder"] for h in all_hist if h["folder"] != "기타")))
             folder_opts = ["기타"] + existing_folders + ["+ 새 폴더 직접 입력..."]
 
-            # 이전에 불러온 폴더가 있다면 해당 항목을 기본 선택으로 맞춤
             default_f = st.session_state.get("bookmark_folder_name", "기타")
             idx = folder_opts.index(default_f) if default_f in folder_opts else 0
 
-            # 🟢 [수정 3] selectbox(콤보박스)에 disabled 옵션을 줘서 분석 중 폴더 변경 방지!
             selected_opt = st.selectbox(
                 "📂 북마크 폴더 지정",
                 options=folder_opts,
@@ -783,7 +444,6 @@ def render_agent_analysis_section(
             )
 
             if selected_opt == "+ 새 폴더 직접 입력...":
-                # 새 폴더 입력 모드일 때만 입력 활성화 (단, 분석 중이면 잠금)
                 st.session_state["bookmark_folder_name"] = st.text_input(
                     "새 폴더명 입력:",
                     placeholder="예: A검증",
@@ -791,7 +451,6 @@ def render_agent_analysis_section(
                     disabled=is_analyzing
                 )
             else:
-                # 🟢 [수정 4] 기존 폴더를 선택했을 경우, 텍스트창을 '입력 잠금' 상태로 확실히 보여주어 타이핑 방지
                 _ = st.text_input(
                     "새 폴더명 입력:",
                     value="(목록에서 선택됨)",
@@ -801,7 +460,6 @@ def render_agent_analysis_section(
                 st.session_state["bookmark_folder_name"] = selected_opt
 
     with btn_c2:
-        # 🟢 [수정 5] 분석 중일 때 초기화 버튼을 누르는 것도 방지
         if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
             reset_all_inputs_and_files()
             st.rerun()
@@ -809,8 +467,8 @@ def render_agent_analysis_section(
     if run_clicked:
         if not selected_models:
             st.warning("좌측 사이드바에서 최소 1개 이상의 모델을 선택해주세요.")
+            st.session_state["is_analyzing"] = False
         else:
-            # 🟢 [수정 6] 분석이 시작되면 세션 상태를 True로 변경
             analyzed_at_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
 
@@ -927,7 +585,6 @@ def render_agent_analysis_section(
             )
 
             st.session_state["is_analyzing"] = False
-
             st.rerun()
 
     saved = st.session_state.get("saved_results", {})
@@ -1034,7 +691,6 @@ def render_agent_analysis_section(
                         key=f"dl_persist_docx_{m_code}_{idx}",
                         use_container_width=True,
                     )
-
 
 @st.fragment
 def render_advanced_extensions_hub(
@@ -1279,15 +935,6 @@ def render_advanced_extensions_hub(
                         st.markdown(f"**■ {idx + 1}회차 원문**")
                         st.markdown(c_data["raw_reports"][idx])
 
-
-class FakeUploadedFile(io.BytesIO):
-    def __init__(self, filepath):
-        with open(filepath, "rb") as f:
-            super().__init__(f.read())
-        self.name = os.path.basename(filepath)
-        self.size = os.path.getsize(filepath)
-
-
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
 up_col1, up_col2 = st.columns([4, 1])
@@ -1508,7 +1155,6 @@ with st.sidebar:
 
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
-
         def _render_history_tab(h_list, is_sample, tgt_path):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
@@ -1545,7 +1191,6 @@ with st.sidebar:
                         st.session_state["history_view_mode"] = True
                         st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
 
-
         with hist_tab1:
             _render_history_tab(history_real, is_sample=False, tgt_path=HISTORY_FILE_PATH_REAL)
         with hist_tab2:
@@ -1562,7 +1207,6 @@ with st.sidebar:
             st.rerun()
 
     st.divider()
-    # 실행 방식 1(단일 모델)을 기본값으로 고정
     run_type = st.radio("실행 방식 선택", options=["다중 모델 동시 비교 (PoC)", "단일 모델 실행"], index=1)
 
     if run_type == "다중 모델 동시 비교 (PoC)":
@@ -1576,14 +1220,13 @@ with st.sidebar:
             "비교하실 AI 모델(들)을 선택하세요! (병렬 동시 실행)",
             options=list(MODEL_LABELS.keys()),
             default=["local_ollama"],
-            format_func=lambda x: MODEL_LABELS[x]  # 🟢이모티콘
+            format_func=lambda x: MODEL_LABELS[x]
         )
     else:
-        # 단일 모델일 경우 로컬 모델이 기본 선택되도록 고정
         selected_model_single = st.selectbox(
             "사용할 AI 모델",
             options=list(MODEL_LABELS.keys()),
-            index=list(MODEL_LABELS.keys()).index("local_ollama"),  # 🟢 로컬 기본값 안전하게 지정
+            index=list(MODEL_LABELS.keys()).index("local_ollama"),
             format_func=lambda x: MODEL_LABELS[x]
         )
         selected_models = [selected_model_single]
@@ -1593,8 +1236,6 @@ with st.sidebar:
 
     defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
 
-    # (주의) 아래 current_fail_rate는 이전 코드에서 계산된 실제 변수명으로 맞춰주세요.
-    # 🟢 [AS 수정] 더미(75.0%)가 아니라 현재 분석된 데이터의 실제 Fail 비율 계산
     fail_rate_val = 0.0
     if 'target_df' in locals() and target_df is not None and len(target_df) > 0:
         if "불량수" in target_df.columns and "생산량" in target_df.columns:
@@ -1604,11 +1245,8 @@ with st.sidebar:
             _f_cnt = sum(1 for c in target_df.columns for v in target_df[c].astype(str) if 'FAIL' in v.upper() or '빨강' in v or '확인 필요' in v)
             fail_rate_val = min(100.0, round((_f_cnt / len(target_df)) * 100, 1))
 
-    # Fail 비율이 70% 이상일 때만 경고 및 버튼 표시
     if fail_rate_val >= 70.0:
         st.error(f"🚨 [사내 기준 초과] 현재 Fail 비율({fail_rate_val}%)이 비정상적으로 높습니다.")
-
-        # ▼ [무한루프 주의] st.rerun()은 반드시 이 if st.button() 내부에 있어야 합니다! ▼
         if st.button("🔍 AI 원인 집중 분석 실행 (빈칸 누락 집중 검수)"):
             analysis_prompt = """
             현재 데이터 검증 결과, Fail 비율이 70%를 초과했습니다. 아래 규칙에 따라 분석해 주세요.
@@ -1618,8 +1256,6 @@ with st.sidebar:
             """
             st.session_state["nl_q_input"] = analysis_prompt
             st.session_state["chat_popup_mode"] = True
-
-            # 버튼이 클릭되었을 때만 딱 1번 새로고침 되도록 강제 통제 (무한루프 차단)
             st.rerun()
 
     st.caption(
