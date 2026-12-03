@@ -1223,6 +1223,9 @@ def render_agent_analysis_section(
 
     render_related_links_box(target_df)
 
+    # 🟢 [수정 1] 앱 상단이나 세션 어딘가에 is_analyzing 값이 없다면 에러가 날 수 있으므로 기본값 False로 가져옵니다.
+    is_analyzing = st.session_state.get("is_analyzing", False)
+
     btn_c1, btn_c2 = st.columns([3, 1])
     with btn_c1:
         btn_label = "🚀 에이전트 정밀 분석 실행 (선택 모델 동시 병렬 실행)"
@@ -1231,7 +1234,9 @@ def render_agent_analysis_section(
 
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
-            run_clicked = st.button(btn_label, type="primary", use_container_width=True)
+            # 🟢 [수정 2] 분석 중일 때 실수로 실행 버튼을 또 누르는 것을 방지하기 위해 disabled 추가
+            run_clicked = st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing)
+
         with bm_col2:
             # [UX 개선] 전체 히스토리에서 기존 폴더명들을 가져와 드롭다운(selectbox)으로 나열 + 새 폴더 만들기 버튼 추가
             all_hist = load_history_bookmarks(HISTORY_FILE_PATH_REAL) + load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE)
@@ -1242,14 +1247,36 @@ def render_agent_analysis_section(
             default_f = st.session_state.get("bookmark_folder_name", "기타")
             idx = folder_opts.index(default_f) if default_f in folder_opts else 0
 
-            selected_opt = st.selectbox("📂 북마크 폴더 지정", options=folder_opts, index=idx, label_visibility="collapsed")
+            # 🟢 [수정 3] selectbox(콤보박스)에 disabled 옵션을 줘서 분석 중 폴더 변경 방지!
+            selected_opt = st.selectbox(
+                "📂 북마크 폴더 지정",
+                options=folder_opts,
+                index=idx,
+                label_visibility="collapsed",
+                disabled=is_analyzing
+            )
+
             if selected_opt == "+ 새 폴더 직접 입력...":
-                st.session_state["bookmark_folder_name"] = st.text_input("새 폴더명 입력:", placeholder="예: A검증", label_visibility="collapsed")
+                # 새 폴더 입력 모드일 때만 입력 활성화 (단, 분석 중이면 잠금)
+                st.session_state["bookmark_folder_name"] = st.text_input(
+                    "새 폴더명 입력:",
+                    placeholder="예: A검증",
+                    label_visibility="collapsed",
+                    disabled=is_analyzing
+                )
             else:
+                # 🟢 [수정 4] 기존 폴더를 선택했을 경우, 텍스트창을 '입력 잠금' 상태로 확실히 보여주어 타이핑 방지
+                _ = st.text_input(
+                    "새 폴더명 입력:",
+                    value="(목록에서 선택됨)",
+                    label_visibility="collapsed",
+                    disabled=True
+                )
                 st.session_state["bookmark_folder_name"] = selected_opt
 
     with btn_c2:
-        if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True):
+        # 🟢 [수정 5] 분석 중일 때 초기화 버튼을 누르는 것도 방지
+        if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
             reset_all_inputs_and_files()
             st.rerun()
 
@@ -1257,6 +1284,8 @@ def render_agent_analysis_section(
         if not selected_models:
             st.warning("좌측 사이드바에서 최소 1개 이상의 모델을 선택해주세요.")
         else:
+            # 🟢 [수정 6] 분석이 시작되면 세션 상태를 True로 변경
+            st.session_state["is_analyzing"] = True
             analyzed_at_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
 
