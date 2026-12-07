@@ -35,7 +35,10 @@ from data_agent.ui.chatflow import (
     save_to_history_bookmark,
     batch_delete_history_bookmarks,
     HISTORY_FILE_PATH_REAL,
-    HISTORY_FILE_PATH_SAMPLE
+    HISTORY_FILE_PATH_SAMPLE,
+    render_visualization_fragment,
+    render_agent_analysis_section,
+    render_advanced_extensions_hub
 )
 
 from data_agent.config import (
@@ -127,6 +130,7 @@ if "temp_gemini_key" not in st.session_state:
 
 ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
 import data_agent.tools.data_loader as dl_module
+
 dl_module.DB_PATH = ACTIVE_DB_PATH
 
 current_theme_is_dark = False
@@ -207,12 +211,14 @@ def reset_all_inputs_and_files():
         if k in st.session_state:
             del st.session_state[k]
 
+
 class FakeUploadedFile(io.BytesIO):
     def __init__(self, filepath):
         with open(filepath, "rb") as f:
             super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
+
 
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
@@ -277,6 +283,7 @@ def show_admin_dashboard():
             )
     elif pwd:
         st.error("비밀번호가 틀렸습니다.")
+
 
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
 
@@ -496,6 +503,7 @@ with st.sidebar:
 
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
+
         def _render_history_tab(h_list, is_sample, tgt_path):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
@@ -532,6 +540,7 @@ with st.sidebar:
                         st.session_state["history_view_mode"] = True
                         st.success(f"✅ [{selected_folder}] 폴더의 기록 복원 완료!")
 
+
         with hist_tab1:
             _render_history_tab(history_real, is_sample=False, tgt_path=HISTORY_FILE_PATH_REAL)
         with hist_tab2:
@@ -555,7 +564,7 @@ with st.sidebar:
     # env 파일의 존재 유무 확인
     # ---------------------------------------------------------
     has_env_file = os.path.exists(".env")
-    
+
     if run_type == "다중 모델 동시 비교 (PoC)":
         if not has_env_file:
             st.warning('⚠️ 외부 API 모델 사용 시 별도 키 입력이 필요합니다. 아래 [하이브리드 모드]를 활성화해주세요.')
@@ -578,7 +587,7 @@ with st.sidebar:
             format_func=lambda x: MODEL_LABELS[x]
         )
         selected_models = [selected_model_single]
-        
+
     with st.expander("🔑 외부 클라우드 API 연동 (하이브리드 모드)", expanded=not has_env_file):
         if has_env_file:
             st.success("✅ `.env` 파일이 감지되었습니다. 저장된 기본 키를 사용합니다.")
@@ -588,7 +597,8 @@ with st.sidebar:
             "여기에 입력된 키는 <b>앱 종료 시 소멸(임시 메모리 저장)</b>되어 가장 안전합니다."
             "</span>", unsafe_allow_html=True
         )
-        
+
+
         # 임시 세션 스테이트 사용
         def apply_keys():
             if st.session_state.temp_groq_key:
@@ -596,13 +606,14 @@ with st.sidebar:
             if st.session_state.temp_gemini_key:
                 os.environ["GEMINI_API_KEY"] = st.session_state.temp_gemini_key.strip()
 
+
         st.text_input("Groq API Key (선택):", type="password", key="temp_groq_key", on_change=apply_keys, placeholder="gsk_...")
         st.text_input("Gemini API Key (선택):", type="password", key="temp_gemini_key", on_change=apply_keys, placeholder="AIzaSy...")
-        
+
         if os.environ.get("GROQ_API_KEY") and st.session_state.temp_groq_key:
-             st.success("✅ Groq API 임시 활성화 됨")
+            st.success("✅ Groq API 임시 활성화 됨")
         if os.environ.get("GEMINI_API_KEY") and st.session_state.temp_gemini_key:
-             st.success("✅ Gemini API 임시 활성화 됨")
+            st.success("✅ Gemini API 임시 활성화 됨")
     # ---------------------------------------------------------
 
     st.divider()
