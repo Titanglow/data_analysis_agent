@@ -13,9 +13,9 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import plotly.express as px
 
-from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
+from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD
 from data_agent.llm import call_llm
-from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
+from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
 from data_agent.ui.components import _build_compact_sample_str, style_dataframe_with_colors, get_file_type_badge, build_pipeline_status_html
@@ -74,7 +74,6 @@ def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
 
 
 # ---------------------------------------------------------
-
 
 def _detect_mentioned_columns(query_str: str, df_columns: list) -> list:
     q_low = query_str.lower()
@@ -251,14 +250,14 @@ def generate_smart_assistant_question(
         stat_snippets.append(f"총 생산량 {p_sum:,}개, 총 불량수 {d_sum:,}개(불량률 {rate:.2f}%)")
         stat_str = ", ".join(stat_snippets)
         return (
-            f"{scope_title} 데이터를 바탕으로\n"
-            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간,\n"
+            f"{scope_title} 데이터를 바탕으로 "
+            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간, "
             f"③ 공정·설비·작업 관점 원인 가설, ④ 담당 부서별 조치 제안을 정밀 분석해 줘."
         )
 
     return (
-        f"{scope_title} 데이터를 바탕으로\n"
-        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교,\n"
+        f"{scope_title} 데이터를 바탕으로 "
+        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교, "
         f"② 주요 리스크 및 원인 진단, ③ 실무 조치 제안(24h/1개월)을 정리해 줘."
     )
 
@@ -753,10 +752,44 @@ def export_consistency_benchmark_to_docx(
     return buf.getvalue()
 
 
-# ----------------------------------------------------------------------------------------------------------
-# [🟢 핵심 해결] 바로 위에서 `ImportError`가 난 `render_visualization_fragment`와 관련 함수 3개가 있어야 할 자리입니다.
-# 클로드가 추가해준 버전이 누락되어있었네요. 완벽하게 복구합니다.
-# ----------------------------------------------------------------------------------------------------------
+@st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
+def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
+    st.markdown(f"## {MODEL_LABELS.get(m_code, m_code)}")
+    st.caption(
+        f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
+        f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
+        f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
+    )
+
+    render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
+    st.divider()
+
+    st.markdown("#### 📝 AI 생성 전체 리포트")
+    st.markdown(res_data["report"])
+
+    p_c1, p_c2 = st.columns(2)
+    with p_c1:
+        if res_data.get("excel_bytes"):
+            st.download_button(
+                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
+                data=res_data["excel_bytes"],
+                file_name=f"report_{m_code}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"popup_dl_xlsx_{m_code}",
+                type="primary",
+                use_container_width=True,
+            )
+    with p_c2:
+        if res_data.get("docx_bytes"):
+            st.download_button(
+                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
+                data=res_data["docx_bytes"],
+                file_name=f"report_{m_code}.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key=f"popup_dl_docx_{m_code}",
+                use_container_width=True,
+            )
+
 
 @st.fragment
 def render_visualization_fragment(
@@ -821,7 +854,7 @@ def render_visualization_fragment(
             st.dataframe(style_dataframe_with_colors(t_df), use_container_width=True, hide_index=True)
 
 
-def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text, active_file_name: str = ""):
+def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
     st.subheader("3️⃣ AI 비서 맞춤 질문 & 에이전트 동시 비교 분석 (Groq vs Gemini vs Ollama 정밀 모드)")
 
     auto_assistant_q = generate_smart_assistant_question(
@@ -1036,6 +1069,8 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 target_df=target_df,
                 aux_sheets=aux_sheets,
                 pipeline_logs=logs,
+                sample_path=HISTORY_FILE_PATH_SAMPLE,
+                real_path=HISTORY_FILE_PATH_REAL
             )
 
             st.session_state["is_analyzing"] = False
@@ -1147,7 +1182,6 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     )
 
 
-@st.fragment
 def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text):
     st.subheader("4️⃣ 대화형 후속 질문 채팅방 (Chatflow) & 3회 반복 일관성 상세 검증기")
 
@@ -1382,42 +1416,3 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     with col_ui:
                         st.markdown(f"**■ {idx + 1}회차 원문**")
                         st.markdown(c_data["raw_reports"][idx])
-
-
-@st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
-def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
-    st.markdown(f"## {MODEL_LABELS.get(m_code, m_code)}")
-    st.caption(
-        f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
-        f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
-        f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
-    )
-
-    render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
-    st.divider()
-
-    st.markdown("#### 📝 AI 생성 전체 리포트")
-    st.markdown(res_data["report"])
-
-    p_c1, p_c2 = st.columns(2)
-    with p_c1:
-        if res_data.get("excel_bytes"):
-            st.download_button(
-                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
-                data=res_data["excel_bytes"],
-                file_name=f"report_{m_code}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"popup_dl_xlsx_{m_code}",
-                type="primary",
-                use_container_width=True,
-            )
-    with p_c2:
-        if res_data.get("docx_bytes"):
-            st.download_button(
-                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
-                data=res_data["docx_bytes"],
-                file_name=f"report_{m_code}.docx",
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                key=f"popup_dl_docx_{m_code}",
-                use_container_width=True,
-            )
