@@ -152,7 +152,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
         color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
             "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
         )
-        or_likes = [f'"{col}" LIKE '%{color_kw}%'' for col in df.columns]
+        or_likes = [f'"{col}" LIKE \'%{color_kw}%\'' for col in df.columns]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -162,11 +162,13 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
         ]
         if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            conds = [f"UPPER("{c}") LIKE '%NOT RUN%' OR "{c}" LIKE '%미실행%'" for c in check_cols]
+            # 🟢 [AS 수정] " 와 \ 를 꼼꼼히 체크하여 Syntax Error 완벽히 해결
+            conds = [f"UPPER(\"{c}\") LIKE '%NOT RUN%' OR \"{c}\" LIKE '%미실행%'" for c in check_cols]
         elif "n/a" in q_without_limit.lower():
-            conds = [f"UPPER(\"{c}") = 'N/A'" for c in check_cols]
+            # 🟢 [AS 수정] " 와 \ 를 꼼꼼히 체크하여 Syntax Error 완벽히 해결 (닫는 괄호 누락 오류 해결)
+            conds = [f"UPPER(\"{c}\") = 'N/A'" for c in check_cols]
         else:
-            conds = [f""{c}" = '-' OR "{c}" = '' OR "{c}" LIKE '%[빈칸%'" for c in check_cols]
+            conds = [f"\"{c}\" = '-' OR \"{c}\" = '' OR \"{c}\" LIKE '%[빈칸%'" for c in check_cols]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -188,10 +190,10 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     where_clauses = []
     for col, vals in col_matches.items():
         if is_negation:
-            and_not = " AND ".join(f""{col}" NOT LIKE '%{v}%'" for v in vals)
+            and_not = " AND ".join(f"\"{col}\" NOT LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({and_not})")
         else:
-            or_part = " OR ".join(f""{col}" LIKE '%{v}%'" for v in vals)
+            or_part = " OR ".join(f"\"{col}\" LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({or_part})")
 
     nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
@@ -245,14 +247,14 @@ def generate_smart_assistant_question(
         stat_snippets.append(f"총 생산량 {p_sum:,}개, 총 불량수 {d_sum:,}개(불량률 {rate:.2f}%)")
         stat_str = ", ".join(stat_snippets)
         return (
-            f"{scope_title} 데이터를 바탕으로 \n"
-            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간, \n"
+            f"{scope_title} 데이터를 바탕으로 "
+            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간, "
             f"③ 공정·설비·작업 관점 원인 가설, ④ 담당 부서별 조치 제안을 정밀 분석해 줘."
         )
 
     return (
-        f"{scope_title} 데이터를 바탕으로 \n"
-        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교, \n"
+        f"{scope_title} 데이터를 바탕으로 "
+        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교, "
         f"② 주요 리스크 및 원인 진단, ③ 실무 조치 제안(24h/1개월)을 정리해 줘."
     )
 
@@ -310,7 +312,7 @@ def render_related_links_box(target_df: pd.DataFrame):
             q_enc = urllib.parse.quote(custom_kw)
             st.markdown("**📚 전문 기술 자료 & 포털 원클릭 검색**")
             
-            # 🟢 [AS 수정] 개행문자가 코드를 깨지 않도록 \n 으로 완벽하게 이스케이프 처리
+            # 🟢 [AS 수정] 줄바꿈 시 f-string이 깨지지 않도록 한 줄로 안전하게 처리
             links_text = (
                 f"- 🟢 [네이버 뉴스: '{custom_kw}' 검색](https://search.naver.com/search.naver?where=news&query={q_enc})\n"
                 f"- 🔵 [구글 뉴스: '{custom_kw}' 검색](https://news.google.com/search?q={q_enc}&hl=ko&gl=KR)\n"
@@ -640,15 +642,15 @@ def export_consistency_benchmark_to_docx(
         t_esc = escape(str(text))
         b_tag = "<w:b/><w:bCs/>" if bold else ""
         return (
-            f'<w:p><w:pPr><w:spacing w:before="{{before}}" w:after="{{after}}" w:line="276" w:lineRule="auto"/></w:pPr>'
+            f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="276" w:lineRule="auto"/></w:pPr>'
             f'<w:r><w:rPr><w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕"/>'
-            f'{{b_tag}}<w:color w:val="{{color}}"/><w:sz w:val="{{size_hp}}"/></w:rPr>'
-            f'<w:t xml:space="preserve">{{t_esc}}</w:t></w:r></w:p>'
+            f'{b_tag}<w:color w:val="{color}"/><w:sz w:val="{size_hp}"/></w:rPr>'
+            f'<w:t xml:space="preserve">{t_esc}</w:t></w:r></w:p>'
         )
 
     def _tbl(headers: list[str], rows: list[list[str]], widths_pct: list[int]) -> str:
         total_dxa = 9638
-        grid = "".join(f'<w:gridCol w:w="{{int(total_dxa * (w / 100.0))}}"/>' for w in widths_pct)
+        grid = "".join(f'<w:gridCol w:w="{int(total_dxa * (w / 100.0))}"/>' for w in widths_pct)
         borders = (
             '<w:tblBorders>'
             '<w:top w:val="single" w:sz="8" w:space="0" w:color="059669"/>'
@@ -658,14 +660,14 @@ def export_consistency_benchmark_to_docx(
             '</w:tblBorders>'
         )
         mar = '<w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar>'
-        xml_parts = [f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>{{borders}}{{mar}}</w:tblPr><w:tblGrid>{{grid}}</w:tblGrid>']
+        xml_parts = [f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>{borders}{mar}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
 
         h_cells = [
-            f'<w:tc><w:tcPr><w:tcW w:w="{{widths_pct[i] * 50}}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="059669"/></w:tcPr>'
-            f'{{_p(h, bold=True, size_hp=18, color="FFFFFF", after=0)}}</w:tc>'
+            f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="059669"/></w:tcPr>'
+            f'{_p(h, bold=True, size_hp=18, color="FFFFFF", after=0)}</w:tc>'
             for i, h in enumerate(headers)
         ]
-        xml_parts.append(f'<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{{"".join(h_cells)}}</w:tr>')
+        xml_parts.append(f'<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{"".join(h_cells)}</w:tr>')
 
         for r_i, r in enumerate(rows):
             bg_default = "FFFFFF" if r_i % 2 == 0 else "F8FAFC"
@@ -674,8 +676,8 @@ def export_consistency_benchmark_to_docx(
                 bg = "F0FDF4" if c_i == 0 else bg_default
                 lines = [l.strip() for l in str(val or "-").splitlines() if l.strip()] or ["-"]
                 p_list = "".join(_p(l, bold=(c_i == 0), size_hp=17, color="111827", after=40 if idx < len(lines) - 1 else 0) for idx, l in enumerate(lines))
-                r_cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[c_i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="{{bg}}"/></w:tcPr>{{p_list}}</w:tc>')
-            xml_parts.append(f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{{"".join(r_cells)}}</w:tr>')
+                r_cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[c_i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="{bg}"/></w:tcPr>{p_list}</w:tc>')
+            xml_parts.append(f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{"".join(r_cells)}</w:tr>')
         xml_parts.append("</w:tbl>")
         return "".join(xml_parts)
 
@@ -687,7 +689,7 @@ def export_consistency_benchmark_to_docx(
 
     body = [
         _p("🔁 [파트회의 검토용] 동일 데이터 3회 반복 실행 일관성·차이점 검증 보고서", bold=True, size_hp=30, color="059669", after=120),
-        _p(f"• 검증 일시: {{tested_at}}  |  대상 모델: {{model_name}}  |  데이터 건수: 총 {{len(target_df):,}}건 (기준 {{defect_threshold}}%)", bold=True, size_hp=19, color="374151", after=140),
+        _p(f"• 검증 일시: {tested_at}  |  대상 모델: {model_name}  |  데이터 건수: 총 {len(target_df):,}건 (기준 {defect_threshold}%)", bold=True, size_hp=19, color="374151", after=140),
         _p("■ 1. 왜 3회 반복 실행 검증(일관성 테스트)을 수행했는가?", bold=True, size_hp=22, color="047857", before=80, after=60),
         _p("• 생성형 AI(LLM)는 동일한 데이터를 입력해도 실행할 때마다 문장 표현이나 강조점이 미세하게 달라질 수 있습니다.", size_hp=19, after=40),
         _p("• 본 테스트는 '파이썬 선계산 + AI 복호화' 구조가 3회 연속 실행 시에도 ① 핵심 통계 수치(건수·비중%), ② 사내 기준 판정 결과(확인 필요/이상 없음), ③ 필수 4대 보고서 목차를 흔들림 없이 100% 동일하게 유지하는지 검증한 자료입니다.", size_hp=19, after=120),
@@ -706,7 +708,7 @@ def export_consistency_benchmark_to_docx(
         _p("■ 4. 3회 실행 간 '일관되게 유지된 점' vs '달라진 점(차이점)' 자동 진단", bold=True, size_hp=22, color="047857", before=160, after=70),
     ]
     for note in diff_notes:
-        body.append(_p(f"  {{note}}", bold=("유지" in note or "차이" in note), size_hp=19, color="111827", after=60))
+        body.append(_p(f"  {note}", bold=("유지" in note or "차이" in note), size_hp=19, color="111827", after=60))
 
     body.extend([
         _p("■ 5. 파트회의 논의 안건 (결정 필요 사항)", bold=True, size_hp=22, color="047857", before=160, after=70),
@@ -718,7 +720,7 @@ def export_consistency_benchmark_to_docx(
     doc_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f'<w:body>{{"".join(body)}}{{sect_pr}}</w:body></w:document>'
+        f'<w:body>{"".join(body)}{sect_pr}</w:body></w:document>'
     )
     ct_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -743,14 +745,14 @@ def export_consistency_benchmark_to_docx(
 
 @st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
 def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
-    st.markdown(f"## {{MODEL_LABELS.get(m_code, m_code)}}")
+    st.markdown(f"## {MODEL_LABELS.get(m_code, m_code)}")
     st.caption(
-        f"🕒 분석 일시: **{{res_data.get('analyzed_at', '-')}}** | "
-        f"⏱️ 소요 시간: **{{res_data['elapsed_time']}}초** | "
-        f"분석 대상: **{{len(target_df):,}}건 (기준 {{defect_threshold}}%)**"
+        f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
+        f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
+        f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
     )
 
-    render_smart_charts(target_df, key_prefix=f"popup_{{m_code}}", defect_threshold=defect_threshold)
+    render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
     st.divider()
 
     st.markdown("#### 📝 AI 생성 전체 리포트")
@@ -760,21 +762,21 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
     with p_c1:
         if res_data.get("excel_bytes"):
             st.download_button(
-                label=f"📥 {{m_code}} 개별 리포트 다운로드 (.xlsx)",
+                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
                 data=res_data["excel_bytes"],
-                file_name=f"report_{{m_code}}.xlsx",
+                file_name=f"report_{m_code}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"popup_dl_xlsx_{{m_code}}",
+                key=f"popup_dl_xlsx_{m_code}",
                 type="primary",
                 use_container_width=True,
             )
     with p_c2:
         if res_data.get("docx_bytes"):
             st.download_button(
-                label=f"📄 {{m_code}} 워드 보고서 다운로드 (.docx)",
+                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
                 data=res_data["docx_bytes"],
-                file_name=f"report_{{m_code}}.docx",
+                file_name=f"report_{m_code}.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                key=f"popup_dl_docx_{{m_code}}",
+                key=f"popup_dl_docx_{m_code}",
                 use_container_width=True,
             )
