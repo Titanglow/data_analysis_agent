@@ -13,7 +13,8 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import plotly.express as px
 
-from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD
+# 🟢 [핵심 해결] DISTINCT_PALETTE 임포트 추가 완료
+from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
 from data_agent.llm import call_llm
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
