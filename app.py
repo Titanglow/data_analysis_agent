@@ -604,7 +604,8 @@ with st.sidebar:
             if st.session_state.temp_groq_key:
                 os.environ["GROQ_API_KEY"] = st.session_state.temp_groq_key.strip()
             if st.session_state.temp_gemini_key:
-                os.environ["GEMINI_API_KEY"] = st.session_state.temp_gemini_key.strip()
+                # llm.py(call_llm)는 GOOGLE_API_KEY 이름으로 Gemini 키를 읽으므로 이름을 맞춰야 함
+                os.environ["GOOGLE_API_KEY"] = st.session_state.temp_gemini_key.strip()
 
 
         st.text_input("Groq API Key (선택):", type="password", key="temp_groq_key", on_change=apply_keys, placeholder="gsk_...")
@@ -612,7 +613,7 @@ with st.sidebar:
 
         if os.environ.get("GROQ_API_KEY") and st.session_state.temp_groq_key:
             st.success("✅ Groq API 임시 활성화 됨")
-        if os.environ.get("GEMINI_API_KEY") and st.session_state.temp_gemini_key:
+        if os.environ.get("GOOGLE_API_KEY") and st.session_state.temp_gemini_key:
             st.success("✅ Gemini API 임시 활성화 됨")
     # ---------------------------------------------------------
 
@@ -800,7 +801,8 @@ else:
     render_visualization_fragment(target_df, aux_sheets, defect_threshold)
     st.divider()
     render_agent_analysis_section(
-        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text
+        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text,
+        active_file_name=active_file_name,
     )
     st.divider()
     render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text)

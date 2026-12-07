@@ -47,7 +47,9 @@ def _fallback_report(mode_label: str, reason: str) -> str:
 
 def call_llm(prompt: str, mode: str = "mock", knowledge_context: str = "") -> tuple[str, float]:
     start_time = time.time()
-    load_dotenv(dotenv_path=ENV_PATH, override=True)
+    # override=False: 사이드바(하이브리드 모드)에서 입력한 키가 이미 os.environ에 있으면 그 값을 우선 사용하고,
+    # .env는 비어 있는 키만 채움 (override=True면 매 호출마다 .env 값이 화면 입력 키를 덮어씀)
+    load_dotenv(dotenv_path=ENV_PATH, override=False)
 
     groq_key = (os.getenv("GROQ_API_KEY") or "").strip()
     google_key = (os.getenv("GOOGLE_API_KEY") or "").strip()
