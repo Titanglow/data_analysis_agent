@@ -4,7 +4,8 @@
  ├── app.py                      # 메인 UI (RAG 업로더, 팝업 채팅, 3대 AI 비교, 📜북마크 저장/복원, ⚙️관리자 대량삭제)
  ├── requirements.txt            # 파이썬 의존성 패키지 목록
  ├── .env.example                # API Key 환경변수 템플릿
- ├── run.bat                     # 윈도우 실행 배치 파일
+ ├── internal_analysis.db (실무 데이터 DB - 자동 생성)
+ ├── sample_analysis.db (샘플 데이터 DB - 자동 생성)
  ├── history_real.json           # 실무 데이터 전용 AI 분석 이력(북마크) 영구 저장소
  ├── history_sample.json         # 샘플 데이터 전용 AI 분석 이력(북마크) 영구 저장소
  ├── sample_file/                # 실무진 시연 및 1초 체험을 위한 샘플 엑셀/워드 문서 보관 폴더
@@ -12,13 +13,17 @@
  │   ├── config.py               # 설정값 (프롬프트, 색상 등)
  │   ├── graph.py                # LangGraph 워크플로우 정의
  │   ├── llm.py                  # LLM 호출 모듈 (Groq, Gemini, Ollama 라우터)
- │   ├── state.py                # 에이전트 상태(State) 정의
+ │   ├── state.py                # 에이전트 상태(State) 정의 (상태관리)
  │   ├── nodes/                  # 랭그래프 노드 모듈
  │   │   ├── analyzer_node.py    # 데이터 분석 노드
  │   │   └── reporter_node.py    # 보고서 작성 노드
  │   └── tools/                  # 파이썬 도구 모듈
  │       ├── data_loader.py      # 실무(internal)/샘플(sample) 동적 DB 덮어쓰기 로직
- │       └── visualizer.py       # Plotly 시각화 모듈
+ │       └── visualizer.py       # Plotly 시각화 모듈 (Plotly 차트 렌더링)
+ │   └── ui/
+ │       ├── __init__.py
+ │       ├── components.py (기본 UI, 배지, 샘플 스트링 출력 등)
+ │       └── chatflow.py (복잡한 팝업, 대화방, 필터/AI 질문 생성 등)
  ├── docs/                       # 프로젝트 산출물 및 기획 문서
  │   ├── README.md                # 💡 GitHub 대문(루트) 
  │   ├── W??_progress.md          # ?주 차 기록서
