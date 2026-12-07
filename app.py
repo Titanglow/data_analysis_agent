@@ -31,9 +31,11 @@ from data_agent.ui.chatflow import (
     render_floating_popup_chat_window,
     export_consistency_benchmark_to_docx,
     show_model_visual_popup,
-    render_visualization_fragment,
-    render_agent_analysis_section,
-    render_advanced_extensions_hub
+    load_history_bookmarks,
+    save_to_history_bookmark,
+    batch_delete_history_bookmarks,
+    HISTORY_FILE_PATH_REAL,
+    HISTORY_FILE_PATH_SAMPLE
 )
 
 from data_agent.config import (
@@ -117,10 +119,13 @@ if "selected_sample_data_file" not in st.session_state:
 if "history_view_mode" not in st.session_state:
     st.session_state["history_view_mode"] = False
 
-ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
-HISTORY_FILE_PATH_REAL = Path("history_real.json")
-HISTORY_FILE_PATH_SAMPLE = Path("history_sample.json")
+# 임시 API 키 세션 저장용
+if "temp_groq_key" not in st.session_state:
+    st.session_state["temp_groq_key"] = ""
+if "temp_gemini_key" not in st.session_state:
+    st.session_state["temp_gemini_key"] = ""
 
+ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
 import data_agent.tools.data_loader as dl_module
 dl_module.DB_PATH = ACTIVE_DB_PATH
 
@@ -208,49 +213,6 @@ class FakeUploadedFile(io.BytesIO):
             super().__init__(f.read())
         self.name = os.path.basename(filepath)
         self.size = os.path.getsize(filepath)
-
-def load_history_bookmarks(target_path: Path) -> list:
-    if not target_path.exists():
-        return []
-    try:
-        with open(target_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except:
-        return []
-
-def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: str, threshold: float, saved_res: dict, target_df: pd.DataFrame, aux_sheets: dict, pipeline_logs: list):
-    tgt_path = HISTORY_FILE_PATH_SAMPLE if st.session_state.get("use_sample_data") else HISTORY_FILE_PATH_REAL
-    history = load_history_bookmarks(tgt_path)
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    folder_tag = folder_name.strip() if folder_name.strip() else "기타"
-
-    df_json = target_df.to_dict(orient="records")
-    aux_json = {k: v.to_dict(orient="records") for k, v in aux_sheets.items()}
-
-    clean_res = {}
-    for m, r in saved_res.items():
-        clean_res[m] = {k: v for k, v in r.items() if k not in ["excel_bytes", "docx_bytes"]}
-
-    entry = {
-        "id": now_str,
-        "folder": folder_tag,
-        "file_name": file_name,
-        "filter": active_filter,
-        "threshold": threshold,
-        "results": clean_res,
-        "target_df": df_json,
-        "aux_sheets": aux_json,
-        "logs": pipeline_logs
-    }
-    history.append(entry)
-    with open(tgt_path, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
-
-def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
-    history = load_history_bookmarks(tgt_path)
-    history = [h for h in history if h["id"] not in ids_to_delete]
-    with open(tgt_path, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
 
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
@@ -384,9 +346,7 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
         st.warning("지원하지 않는 포맷입니다. (Excel, CSV, DOCX만 메인 데이터로 지원)")
 
 if uploaded_files:
-    # 🟢 [AS 수정] 파일 업로드 시 샘플 모드 강제 해제
     st.session_state['use_sample_data'] = False
-    st.session_state["use_sample_data"] = False
     st.session_state["history_view_mode"] = False
     grouped_files: dict[str, list] = {}
     file_badge_map: dict[str, str] = {}
@@ -590,8 +550,15 @@ with st.sidebar:
     st.divider()
     run_type = st.radio("실행 방식 선택", options=["다중 모델 동시 비교 (PoC)", "단일 모델 실행"], index=1)
 
+    # ---------------------------------------------------------
+    # 🟢 [W50 추가] 하이브리드 외부 API 연동 기능 (보안 처리)
+    # env 파일의 존재 유무 확인
+    # ---------------------------------------------------------
+    has_env_file = os.path.exists(".env")
+    
     if run_type == "다중 모델 동시 비교 (PoC)":
-        st.warning('⚠️ 사내 서버(Linux)에서는 보안상 외부 API(Groq, Gemini) 호출이 차단되어 있습니다. 향후 API Key 입력 기능 추가 시 사용 가능합니다.')
+        if not has_env_file:
+            st.warning('⚠️ 외부 API 모델 사용 시 별도 키 입력이 필요합니다. 아래 [하이브리드 모드]를 활성화해주세요.')
 
     st.markdown("---")
     st.markdown("##### ⚙️ 분석 AI 모델 선택")
@@ -611,6 +578,32 @@ with st.sidebar:
             format_func=lambda x: MODEL_LABELS[x]
         )
         selected_models = [selected_model_single]
+        
+    with st.expander("🔑 외부 클라우드 API 연동 (하이브리드 모드)", expanded=not has_env_file):
+        if has_env_file:
+            st.success("✅ `.env` 파일이 감지되었습니다. 저장된 기본 키를 사용합니다.")
+        st.markdown(
+            "<span style='font-size: 0.85rem; color: #64748b;'>"
+            "사내망 외 환경에서 클라우드 AI를 테스트할 때 사용합니다.<br>"
+            "여기에 입력된 키는 <b>앱 종료 시 소멸(임시 메모리 저장)</b>되어 가장 안전합니다."
+            "</span>", unsafe_allow_html=True
+        )
+        
+        # 임시 세션 스테이트 사용
+        def apply_keys():
+            if st.session_state.temp_groq_key:
+                os.environ["GROQ_API_KEY"] = st.session_state.temp_groq_key.strip()
+            if st.session_state.temp_gemini_key:
+                os.environ["GEMINI_API_KEY"] = st.session_state.temp_gemini_key.strip()
+
+        st.text_input("Groq API Key (선택):", type="password", key="temp_groq_key", on_change=apply_keys, placeholder="gsk_...")
+        st.text_input("Gemini API Key (선택):", type="password", key="temp_gemini_key", on_change=apply_keys, placeholder="AIzaSy...")
+        
+        if os.environ.get("GROQ_API_KEY") and st.session_state.temp_groq_key:
+             st.success("✅ Groq API 임시 활성화 됨")
+        if os.environ.get("GEMINI_API_KEY") and st.session_state.temp_gemini_key:
+             st.success("✅ Gemini API 임시 활성화 됨")
+    # ---------------------------------------------------------
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
@@ -793,12 +786,10 @@ else:
     summary_df = target_df.astype(object).describe(include="all").fillna("")
     st.divider()
 
-    # 🟢 [AS 수정] `app.py` 최하단에 분리했던 3개의 UI 함수들을 명확히 호출해줍니다.
     render_visualization_fragment(target_df, aux_sheets, defect_threshold)
     st.divider()
     render_agent_analysis_section(
-        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text,
-        active_file_name=active_file_name,
+        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text
     )
     st.divider()
     render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text)
