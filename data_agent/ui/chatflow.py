@@ -152,7 +152,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
         color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
             "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
         )
-        or_likes = [f'"{col}" LIKE \'%{color_kw}%\'' for col in df.columns]
+        or_likes = [f'"{col}" LIKE '%{color_kw}%'' for col in df.columns]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -162,11 +162,11 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
         ]
         if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            conds = [f"UPPER(\"{c}\") LIKE '%NOT RUN%' OR \"{c}\" LIKE '%미실행%'" for c in check_cols]
+            conds = [f"UPPER("{c}") LIKE '%NOT RUN%' OR "{c}" LIKE '%미실행%'" for c in check_cols]
         elif "n/a" in q_without_limit.lower():
-            conds = [f"UPPER(\"{c}\") = 'N/A'" for c in check_cols]
+            conds = [f"UPPER(\"{c}") = 'N/A'" for c in check_cols]
         else:
-            conds = [f"\"{c}\" = '-' OR \"{c}\" = '' OR \"{c}\" LIKE '%[빈칸%'" for c in check_cols]
+            conds = [f""{c}" = '-' OR "{c}" = '' OR "{c}" LIKE '%[빈칸%'" for c in check_cols]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -188,10 +188,10 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     where_clauses = []
     for col, vals in col_matches.items():
         if is_negation:
-            and_not = " AND ".join(f"\"{col}\" NOT LIKE '%{v}%'" for v in vals)
+            and_not = " AND ".join(f""{col}" NOT LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({and_not})")
         else:
-            or_part = " OR ".join(f"\"{col}\" LIKE '%{v}%'" for v in vals)
+            or_part = " OR ".join(f""{col}" LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({or_part})")
 
     nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
@@ -245,14 +245,14 @@ def generate_smart_assistant_question(
         stat_snippets.append(f"총 생산량 {p_sum:,}개, 총 불량수 {d_sum:,}개(불량률 {rate:.2f}%)")
         stat_str = ", ".join(stat_snippets)
         return (
-            f"{scope_title} 데이터를 바탕으로 "
-            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간, "
+            f"{scope_title} 데이터를 바탕으로 \n"
+            f"① 라인·일자별 핵심 추세 및 불량 비중(%), ② 사내 허용 기준({threshold}%) 초과 이상 구간, \n"
             f"③ 공정·설비·작업 관점 원인 가설, ④ 담당 부서별 조치 제안을 정밀 분석해 줘."
         )
 
     return (
-        f"{scope_title} 데이터를 바탕으로 "
-        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교, "
+        f"{scope_title} 데이터를 바탕으로 \n"
+        f"① 실제 항목별 핵심 현황 및 사내 기준({threshold}%) 비교, \n"
         f"② 주요 리스크 및 원인 진단, ③ 실무 조치 제안(24h/1개월)을 정리해 줘."
     )
 
@@ -310,6 +310,7 @@ def render_related_links_box(target_df: pd.DataFrame):
             q_enc = urllib.parse.quote(custom_kw)
             st.markdown("**📚 전문 기술 자료 & 포털 원클릭 검색**")
             
+            # 🟢 [AS 수정] 개행문자가 코드를 깨지 않도록 \n 으로 완벽하게 이스케이프 처리
             links_text = (
                 f"- 🟢 [네이버 뉴스: '{custom_kw}' 검색](https://search.naver.com/search.naver?where=news&query={q_enc})\n"
                 f"- 🔵 [구글 뉴스: '{custom_kw}' 검색](https://news.google.com/search?q={q_enc}&hl=ko&gl=KR)\n"
@@ -317,7 +318,6 @@ def render_related_links_box(target_df: pd.DataFrame):
             )
             st.markdown(links_text)
 
-# 🟢 [AS 수정] 누락되었던 _filter_within_target_df 함수 복구 완료!
 def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFrame:
     if target_df is None or len(target_df) == 0 or not user_q.strip():
         return pd.DataFrame()
@@ -640,15 +640,15 @@ def export_consistency_benchmark_to_docx(
         t_esc = escape(str(text))
         b_tag = "<w:b/><w:bCs/>" if bold else ""
         return (
-            f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="276" w:lineRule="auto"/></w:pPr>'
+            f'<w:p><w:pPr><w:spacing w:before="{{before}}" w:after="{{after}}" w:line="276" w:lineRule="auto"/></w:pPr>'
             f'<w:r><w:rPr><w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕"/>'
-            f'{b_tag}<w:color w:val="{color}"/><w:sz w:val="{size_hp}"/></w:rPr>'
-            f'<w:t xml:space="preserve">{t_esc}</w:t></w:r></w:p>'
+            f'{{b_tag}}<w:color w:val="{{color}}"/><w:sz w:val="{{size_hp}}"/></w:rPr>'
+            f'<w:t xml:space="preserve">{{t_esc}}</w:t></w:r></w:p>'
         )
 
     def _tbl(headers: list[str], rows: list[list[str]], widths_pct: list[int]) -> str:
         total_dxa = 9638
-        grid = "".join(f'<w:gridCol w:w="{int(total_dxa * (w / 100.0))}"/>' for w in widths_pct)
+        grid = "".join(f'<w:gridCol w:w="{{int(total_dxa * (w / 100.0))}}"/>' for w in widths_pct)
         borders = (
             '<w:tblBorders>'
             '<w:top w:val="single" w:sz="8" w:space="0" w:color="059669"/>'
@@ -658,14 +658,14 @@ def export_consistency_benchmark_to_docx(
             '</w:tblBorders>'
         )
         mar = '<w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar>'
-        xml_parts = [f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>{borders}{mar}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
+        xml_parts = [f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>{{borders}}{{mar}}</w:tblPr><w:tblGrid>{{grid}}</w:tblGrid>']
 
         h_cells = [
-            f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="059669"/></w:tcPr>'
-            f'{_p(h, bold=True, size_hp=18, color="FFFFFF", after=0)}</w:tc>'
+            f'<w:tc><w:tcPr><w:tcW w:w="{{widths_pct[i] * 50}}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="059669"/></w:tcPr>'
+            f'{{_p(h, bold=True, size_hp=18, color="FFFFFF", after=0)}}</w:tc>'
             for i, h in enumerate(headers)
         ]
-        xml_parts.append(f'<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{"".join(h_cells)}</w:tr>')
+        xml_parts.append(f'<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{{"".join(h_cells)}}</w:tr>')
 
         for r_i, r in enumerate(rows):
             bg_default = "FFFFFF" if r_i % 2 == 0 else "F8FAFC"
@@ -674,8 +674,8 @@ def export_consistency_benchmark_to_docx(
                 bg = "F0FDF4" if c_i == 0 else bg_default
                 lines = [l.strip() for l in str(val or "-").splitlines() if l.strip()] or ["-"]
                 p_list = "".join(_p(l, bold=(c_i == 0), size_hp=17, color="111827", after=40 if idx < len(lines) - 1 else 0) for idx, l in enumerate(lines))
-                r_cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[c_i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="{bg}"/></w:tcPr>{p_list}</w:tc>')
-            xml_parts.append(f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{"".join(r_cells)}</w:tr>')
+                r_cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[c_i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="{{bg}}"/></w:tcPr>{{p_list}}</w:tc>')
+            xml_parts.append(f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{{"".join(r_cells)}}</w:tr>')
         xml_parts.append("</w:tbl>")
         return "".join(xml_parts)
 
@@ -687,7 +687,7 @@ def export_consistency_benchmark_to_docx(
 
     body = [
         _p("🔁 [파트회의 검토용] 동일 데이터 3회 반복 실행 일관성·차이점 검증 보고서", bold=True, size_hp=30, color="059669", after=120),
-        _p(f"• 검증 일시: {tested_at}  |  대상 모델: {model_name}  |  데이터 건수: 총 {len(target_df):,}건 (기준 {defect_threshold}%)", bold=True, size_hp=19, color="374151", after=140),
+        _p(f"• 검증 일시: {{tested_at}}  |  대상 모델: {{model_name}}  |  데이터 건수: 총 {{len(target_df):,}}건 (기준 {{defect_threshold}}%)", bold=True, size_hp=19, color="374151", after=140),
         _p("■ 1. 왜 3회 반복 실행 검증(일관성 테스트)을 수행했는가?", bold=True, size_hp=22, color="047857", before=80, after=60),
         _p("• 생성형 AI(LLM)는 동일한 데이터를 입력해도 실행할 때마다 문장 표현이나 강조점이 미세하게 달라질 수 있습니다.", size_hp=19, after=40),
         _p("• 본 테스트는 '파이썬 선계산 + AI 복호화' 구조가 3회 연속 실행 시에도 ① 핵심 통계 수치(건수·비중%), ② 사내 기준 판정 결과(확인 필요/이상 없음), ③ 필수 4대 보고서 목차를 흔들림 없이 100% 동일하게 유지하는지 검증한 자료입니다.", size_hp=19, after=120),
@@ -706,7 +706,7 @@ def export_consistency_benchmark_to_docx(
         _p("■ 4. 3회 실행 간 '일관되게 유지된 점' vs '달라진 점(차이점)' 자동 진단", bold=True, size_hp=22, color="047857", before=160, after=70),
     ]
     for note in diff_notes:
-        body.append(_p(f"  {note}", bold=("유지" in note or "차이" in note), size_hp=19, color="111827", after=60))
+        body.append(_p(f"  {{note}}", bold=("유지" in note or "차이" in note), size_hp=19, color="111827", after=60))
 
     body.extend([
         _p("■ 5. 파트회의 논의 안건 (결정 필요 사항)", bold=True, size_hp=22, color="047857", before=160, after=70),
@@ -718,7 +718,7 @@ def export_consistency_benchmark_to_docx(
     doc_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f'<w:body>{"".join(body)}{sect_pr}</w:body></w:document>'
+        f'<w:body>{{"".join(body)}}{{sect_pr}}</w:body></w:document>'
     )
     ct_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -743,14 +743,14 @@ def export_consistency_benchmark_to_docx(
 
 @st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
 def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
-    st.markdown(f"## {MODEL_LABELS.get(m_code, m_code)}")
+    st.markdown(f"## {{MODEL_LABELS.get(m_code, m_code)}}")
     st.caption(
-        f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
-        f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
-        f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
+        f"🕒 분석 일시: **{{res_data.get('analyzed_at', '-')}}** | "
+        f"⏱️ 소요 시간: **{{res_data['elapsed_time']}}초** | "
+        f"분석 대상: **{{len(target_df):,}}건 (기준 {{defect_threshold}}%)**"
     )
 
-    render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
+    render_smart_charts(target_df, key_prefix=f"popup_{{m_code}}", defect_threshold=defect_threshold)
     st.divider()
 
     st.markdown("#### 📝 AI 생성 전체 리포트")
@@ -760,669 +760,21 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
     with p_c1:
         if res_data.get("excel_bytes"):
             st.download_button(
-                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
+                label=f"📥 {{m_code}} 개별 리포트 다운로드 (.xlsx)",
                 data=res_data["excel_bytes"],
-                file_name=f"report_{m_code}.xlsx",
+                file_name=f"report_{{m_code}}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"popup_dl_xlsx_{m_code}",
+                key=f"popup_dl_xlsx_{{m_code}}",
                 type="primary",
                 use_container_width=True,
             )
     with p_c2:
         if res_data.get("docx_bytes"):
             st.download_button(
-                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
+                label=f"📄 {{m_code}} 워드 보고서 다운로드 (.docx)",
                 data=res_data["docx_bytes"],
-                file_name=f"report_{m_code}.docx",
+                file_name=f"report_{{m_code}}.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                key=f"popup_dl_docx_{m_code}",
+                key=f"popup_dl_docx_{{m_code}}",
                 use_container_width=True,
             )
-
-@st.fragment
-def render_visualization_fragment(
-        target_df: pd.DataFrame,
-        aux_sheets: dict[str, pd.DataFrame],
-        defect_threshold: float,
-):
-    st.subheader("2️⃣ 조회된 데이터 다차원 시각화 & 한글 기초통계 집계")
-    v_tab1, v_tab2, v_tab3 = st.tabs([
-        "🎯 핵심 다차원 대시보드 (TOP 순위·시나리오 그룹핑·사내 기준선 자동 연동)",
-        "🛠️ 자유 조합 커스텀 차트 (모든 엑셀/CSV/문서 범용)",
-        f"📋 한글 기초통계 & 미기입 TC ID 전수 명단 (기준 {defect_threshold}%)",
-    ])
-
-    with v_tab1:
-        render_smart_charts(target_df, key_prefix="main_dash", defect_threshold=defect_threshold)
-
-    with v_tab2:
-        num_cols = target_df.select_dtypes(include=["number"]).columns.tolist()
-        all_cols = target_df.columns.tolist()
-        if len(target_df) > 0:
-            c1, c2, c3, c4 = st.columns(4)
-            default_x = next((i for i, c in enumerate(all_cols) if c in ["Sub System", "Category", "Domain", "App", "라인"]), 0)
-            x_col = c1.selectbox("X축 (기준 항목)", options=all_cols, index=default_x, key="frag_x")
-            y_options = ["(건수 집계 - COUNT)"] + num_cols
-            y_sel = c2.selectbox("Y축 (집계 대상)", options=y_options, index=0 if not num_cols else min(1, len(y_options) - 1), key="frag_y")
-            color_options = ["(색상 분류 없음)"] + all_cols
-            color_sel = c3.selectbox("색상 구분 (세부 분류)", options=color_options, index=0, key="frag_color")
-            agg_func = c4.selectbox(
-                "집계 방식",
-                options=["건수 (COUNT)", "합계 (SUM)", "평균 (MEAN)"] if num_cols else ["건수 (COUNT)"],
-                key="frag_agg",
-            )
-
-            color_col = None if color_sel == "(색상 분류 없음)" else color_sel
-            grp_cols = [x_col] + ([color_col] if color_col and color_col != x_col else [])
-
-            if y_sel == "(건수 집계 - COUNT)" or "건수" in agg_func:
-                custom_df = target_df.groupby(grp_cols, as_index=False).size()
-                custom_df.columns = grp_cols + ["건수"]
-                y_plot = "건수"
-            elif "합계" in agg_func:
-                custom_df = target_df.groupby(grp_cols, as_index=False)[y_sel].sum()
-                y_plot = y_sel
-            else:
-                custom_df = target_df.groupby(grp_cols, as_index=False)[y_sel].mean().round(2)
-                y_plot = y_sel
-
-            custom_df = custom_df.sort_values(by=y_plot, ascending=False).head(30)
-            fig_custom = px.bar(
-                custom_df, x=x_col, y=y_plot, color=color_col or x_col, barmode="group",
-                text_auto=True, color_discrete_sequence=DISTINCT_PALETTE,
-                title=f"[{x_col}]별 {y_plot} 비교 (상위 30개)",
-            )
-            fig_custom.update_traces(textposition="outside", cliponaxis=False)
-            st.plotly_chart(fig_custom, use_container_width=True, key="frag_custom_chart")
-
-    with v_tab3:
-        korean_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
-        for t_title, t_df in korean_tables.items():
-            st.markdown(f"**■ {t_title}**")
-            st.dataframe(style_dataframe_with_colors(t_df), use_container_width=True, hide_index=True)
-
-
-def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
-    st.subheader("3️⃣ AI 비서 맞춤 질문 & 에이전트 동시 비교 분석 (Groq vs Gemini vs Ollama 정밀 모드)")
-
-    auto_assistant_q = generate_smart_assistant_question(
-        target_df, raw_df, active_filter_text, threshold=defect_threshold
-    )
-
-    q_mode = st.radio(
-        "🤖 질문 생성 방식 선택",
-        options=[
-            "🤖 AI 비서 자동 맞춤 질문 (1번 조회 조건과 100% 자동 연동됨)",
-            "✍️ 사용자 직접 질문 입력/수정",
-        ],
-        horizontal=True,
-    )
-
-    if q_mode.startswith("🤖"):
-        st.info(f"**💡 AI 비서가 1번 자연어 조회 조건(`{active_filter_text or '전체 조회'}`)과 데이터({len(target_df):,}건, 기준 {defect_threshold}%)를 융합하여 만든 분석 질문입니다:**\n\n{auto_assistant_q}")
-        question = auto_assistant_q
-    else:
-        question = st.text_input("💡 에이전트에게 지시할 분석 질문을 자유롭게 입력하세요:", value=auto_assistant_q)
-
-    render_related_links_box(target_df)
-
-    is_analyzing = st.session_state.get("is_analyzing", False)
-
-    btn_c1, btn_c2 = st.columns([3, 1])
-    with btn_c1:
-        btn_label = "🚀 에이전트 정밀 분석 실행 (선택 모델 동시 병렬 실행)"
-        if rag_knowledge_text:
-            btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
-
-        bm_col1, bm_col2 = st.columns([2.5, 1])
-        with bm_col1:
-            def _lock_ui_and_trigger():
-                st.session_state["is_analyzing"] = True
-                st.session_state["do_analysis_run"] = True
-
-            st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_lock_ui_and_trigger)
-            run_clicked = st.session_state.pop("do_analysis_run", False)
-
-        with bm_col2:
-            all_hist = load_history_bookmarks(HISTORY_FILE_PATH_SAMPLE) if st.session_state.get('use_sample_data') else load_history_bookmarks(HISTORY_FILE_PATH_REAL)
-            existing_folders = sorted(list(dict.fromkeys(h["folder"] for h in all_hist if h["folder"] != "기타")))
-            folder_opts = ["기타"] + existing_folders + ["+ 새 폴더 직접 입력..."]
-
-            default_f = st.session_state.get("bookmark_folder_name", "기타")
-            idx = folder_opts.index(default_f) if default_f in folder_opts else 0
-
-            selected_opt = st.selectbox(
-                "📂 북마크 폴더 지정",
-                options=folder_opts,
-                index=idx,
-                label_visibility="collapsed",
-                disabled=is_analyzing
-            )
-
-            if selected_opt == "+ 새 폴더 직접 입력...":
-                st.session_state["bookmark_folder_name"] = st.text_input(
-                    "새 폴더명 입력:",
-                    placeholder="예: A검증",
-                    label_visibility="collapsed",
-                    disabled=is_analyzing
-                )
-            else:
-                _ = st.text_input(
-                    "새 폴더명 입력:",
-                    value="(목록에서 선택됨)",
-                    label_visibility="collapsed",
-                    disabled=True
-                )
-                st.session_state["bookmark_folder_name"] = selected_opt
-
-    with btn_c2:
-        if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
-            st.session_state["uploader_key"] += 1
-            st.session_state["saved_results"] = {}
-            st.session_state["last_analyzed_df"] = None
-            st.session_state["last_summary_df"] = None
-            st.session_state["last_aux_sheets"] = {}
-            st.session_state["pipeline_logs"] = []
-            st.session_state["current_file_sig"] = ""
-            st.session_state["chat_history"] = []
-            st.session_state["chat_popup_mode"] = False
-            st.session_state["chat_popup_wide"] = False
-            st.session_state["chat_popup_minimized"] = False
-            st.session_state["consistency_data"] = None
-            st.session_state["use_sample_data"] = False
-            st.session_state["selected_sample_data_file"] = None
-            st.session_state["bookmark_folder_name"] = "기타"
-            st.session_state["history_view_mode"] = False
-            st.session_state["is_analyzing"] = False
-            for k in ["nl_q_input", "kw_q_input"]:
-                if k in st.session_state:
-                    del st.session_state[k]
-            st.rerun()
-
-    if run_clicked:
-        if not selected_models:
-            st.warning("좌측 사이드바에서 최소 1개 이상의 모델을 선택해주세요.")
-            st.session_state["is_analyzing"] = False
-        else:
-            analyzed_at_now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
-
-            pipeline_slot.markdown(
-                build_pipeline_status_html(
-                    has_file=True,
-                    has_query_df=True,
-                    saved_results={},
-                    running_stage=3,
-                    running_msg=f"⚡ {len(selected_models)}개 AI 모델 병렬 분석 중...",
-                ),
-                unsafe_allow_html=True,
-            )
-
-            agent_app = build_agent_graph()
-            stat_summary_str = "\n\n".join(
-                f"■ {k}\n{v.to_string(index=False)}"
-                for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
-            )
-
-            compact_sample_str = _build_compact_sample_str(target_df, max_rows=5)
-
-            data_info = (
-                f"[분석 일시]: {analyzed_at_now}\n"
-                f"[조회 조건]: {active_filter_text or '전체 시트 데이터'}\n"
-                f"[조회 데이터 건수]: {len(target_df)}건 (전체 원본 {len(raw_df)}건)\n"
-                f"[적용된 사내 관리 기준값]: {defect_threshold}%\n"
-                f"[사내 기준 자동 판정]: {verdict_now}\n"
-                f"[실제 존재하는 컬럼 목록]: {list(target_df.columns)}\n\n"
-                f"[파이썬 정밀 집계표 (미기입 TC ID 전수 명단 포함)]\n{stat_summary_str}\n\n"
-                f"[대표 항목 참고용 요약 샘플 (인용 참고용이며 리포트에 절대 나열하지 말 것)]\n{compact_sample_str}"
-            )
-
-            new_results = {}
-            logs = [
-                f"**[1~2단계 완료]** 총 `{len(target_df):,}건` 전수 로드 및 미기입 ID 명단 집계 완료 (분석 일시: `{analyzed_at_now}`, 기준값: `{defect_threshold}%`)",
-                f"**[3단계 가동]** 선택 모델 `{len(selected_models)}개` 병렬 추론 시작",
-            ]
-
-            if rag_knowledge_text:
-                logs.append(f"**[RAG 연동]** 업로드된 사내 규정/회의록 지식 문서 성공적으로 읽기 완료, 에이전트에 지식 주입됨.")
-
-            status_box = st.status("⚡ 선택한 AI 모델(정밀 모드)들을 동시에 병렬 실행하고 있습니다...", expanded=True)
-
-            def _run_single_model(m_code: str):
-                enhanced_data_info = data_info
-                if rag_knowledge_text:
-                    enhanced_data_info += f"\n\n[사내 규정 및 참고 지식 (RAG)]\n{rag_knowledge_text}"
-
-                res = agent_app.invoke({
-                    "question": question,
-                    "mode": m_code,
-                    "data_summary": enhanced_data_info,
-                    "defect_threshold": defect_threshold,
-                    "analysis_result": {},
-                    "report": "",
-                    "elapsed_time": 0.0,
-                })
-                res["analyzed_at"] = analyzed_at_now
-                res["applied_threshold"] = defect_threshold
-                res["excel_bytes"] = export_analysis_to_excel(
-                    target_df, summary_df, res["report"], res["elapsed_time"], m_code,
-                    aux_sheets=aux_sheets, threshold=defect_threshold, analyzed_at=analyzed_at_now,
-                )
-                res["docx_bytes"] = export_analysis_to_docx(
-                    target_df, res["report"], res["elapsed_time"], MODEL_LABELS.get(m_code, m_code),
-                    threshold=defect_threshold, analyzed_at=analyzed_at_now,
-                )
-                return m_code, res
-
-            executor = ThreadPoolExecutor(max_workers=len(selected_models))
-            try:
-                future_map = {executor.submit(_run_single_model, m): m for m in selected_models}
-                done_cnt = 0
-                for future in as_completed(future_map):
-                    m_done, res_done = future.result()
-                    new_results[m_done] = res_done
-                    done_cnt += 1
-                    msg = f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 추론 · 양식 검증 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
-                    status_box.write(msg)
-                    logs.append(msg)
-                    pipeline_slot.markdown(
-                        build_pipeline_status_html(
-                            has_file=True,
-                            has_query_df=True,
-                            saved_results={},
-                            running_stage=4 if done_cnt == len(selected_models) else 3,
-                            running_msg=f"⚡ AI 분석 중 ({done_cnt}/{len(selected_models)} 완료)",
-                        ),
-                        unsafe_allow_html=True,
-                    )
-            finally:
-                executor.shutdown(wait=False, cancel_futures=True)
-
-            logs.append(f"**[4단계 완료]** 사내 기준(`{defect_threshold}%`) 자동 판정 배너 적용 및 샘플 나열 방지 정제 완료")
-            logs.append("**[5단계 완료]** 통합 엑셀(`.xlsx`) 및 페이지 분리형 워드(`.docx`) 보고서 패키징 완료")
-            status_box.update(label="🎉 1~5단계 전 파이프라인 가동 및 정밀 분석 완료!", state="complete", expanded=False)
-
-            st.session_state["saved_results"] = new_results
-            st.session_state["last_analyzed_df"] = target_df
-            st.session_state["last_summary_df"] = summary_df
-            st.session_state["last_aux_sheets"] = aux_sheets
-            st.session_state["pipeline_logs"] = logs
-
-            save_to_history_bookmark(
-                folder_name=st.session_state.get("bookmark_folder_name", ""),
-                file_name=active_file_name,
-                active_filter=active_filter_text,
-                threshold=defect_threshold,
-                saved_res=new_results,
-                target_df=target_df,
-                aux_sheets=aux_sheets,
-                pipeline_logs=logs
-            )
-
-            st.session_state["is_analyzing"] = False
-            st.rerun()
-
-    saved = st.session_state.get("saved_results", {})
-    if saved:
-        display_models = [m for m in selected_models if m in saved] or list(saved.keys())
-        popup_df = st.session_state.get("last_analyzed_df") if st.session_state.get("last_analyzed_df") is not None else target_df
-        popup_summary_df = st.session_state.get("last_summary_df") if st.session_state.get("last_summary_df") is not None else summary_df
-        saved_aux = st.session_state.get("last_aux_sheets", aux_sheets)
-        live_verdict = evaluate_threshold_verdict(popup_df, threshold=defect_threshold)
-
-        st.markdown(f"##### ⚖️ AI 모델별 성능 및 사내 기준(`{defect_threshold}%`) 자동 판정 비교")
-        matrix_rows = []
-        for m_code in display_models:
-            r_item = saved[m_code]
-            matrix_rows.append({
-                "분석 일시": r_item.get("analyzed_at", "-"),
-                "AI 모델": MODEL_LABELS.get(m_code, m_code),
-                "소요 시간": f"{r_item['elapsed_time']} 초",
-                f"자동 판정 요약 (기준 {defect_threshold}%)": live_verdict,
-            })
-
-        def color_models_green(val):
-            return "color: #059669; font-weight: bold;" if isinstance(val, str) and ("Groq" in val or "Ollama" in val or "Gemini" in val) else ""
-
-        st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
-
-        need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
-        if need_rebuild:
-            for m in display_models:
-                saved[m]["excel_bytes"] = export_analysis_to_excel(
-                    popup_df, popup_summary_df, saved[m]["report"], saved[m]["elapsed_time"], m,
-                    aux_sheets=saved_aux, threshold=defect_threshold, analyzed_at=saved[m].get("analyzed_at"),
-                )
-                saved[m]["docx_bytes"] = export_analysis_to_docx(
-                    popup_df, saved[m]["report"], saved[m]["elapsed_time"], MODEL_LABELS.get(m, m),
-                    threshold=defect_threshold, analyzed_at=saved[m].get("analyzed_at"),
-                )
-
-        combined_excel_bytes = export_combined_analysis_to_excel(
-            popup_df, saved, MODEL_LABELS, aux_sheets=saved_aux, threshold=defect_threshold
-        )
-        combined_docx_bytes = export_combined_analysis_to_docx(
-            popup_df, saved, MODEL_LABELS, threshold=defect_threshold
-        )
-
-        top_c1, top_c2, top_c3 = st.columns([1.4, 1.3, 1.3])
-        with top_c1:
-            st.caption("👆 **[종합 추출] 선택된 모든 모델의 결과를 하나의 엑셀 / 워드(쪽 나누기 적용) 파일로 한 번에 다운로드합니다.**")
-        with top_c2:
-            st.download_button(
-                label="📚 전체 모델 비교 마스터 엑셀 다운로드 (.xlsx)",
-                data=combined_excel_bytes,
-                file_name="report_ALL_models_combined.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key="dl_combined_master_xlsx",
-                type="primary",
-                use_container_width=True,
-            )
-        with top_c3:
-            st.download_button(
-                label="📄 전체 모델 종합 워드 다운로드 (.docx)",
-                data=combined_docx_bytes,
-                file_name="report_ALL_models_combined.docx",
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                key="dl_combined_master_docx",
-                use_container_width=True,
-            )
-
-        cols = st.columns(len(display_models))
-        for idx, m_code in enumerate(display_models):
-            res_item = saved[m_code]
-            with cols[idx]:
-                if st.button(f"📊 {MODEL_LABELS.get(m_code, m_code)}
-(클릭 시 시각화 팝업 열기 🔍)", key=f"title_btn_{m_code}", use_container_width=True):
-                    show_model_visual_popup(m_code, res_item, popup_df, defect_threshold)
-
-                st.info(
-                    f"🕒 분석 일시: **{res_item.get('analyzed_at', '-')}** | "
-                    f"⏱️ 소요 시간: **{res_item['elapsed_time']}초**"
-                )
-                updated_report = re.sub(
-                    r"^>\s*\*\*.*?\*\*
-
-",
-                    f"> **{live_verdict}**
-
-",
-                    res_item["report"],
-                    count=1,
-                )
-                st.markdown(updated_report)
-
-                dl_b1, dl_b2 = st.columns(2)
-                with dl_b1:
-                    st.download_button(
-                        label=f"📥 {m_code} 엑셀 (.xlsx)",
-                        data=res_item["excel_bytes"],
-                        file_name=f"report_{m_code}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key=f"dl_persist_xlsx_{m_code}_{idx}",
-                        use_container_width=True,
-                    )
-                with dl_b2:
-                    st.download_button(
-                        label=f"📄 {m_code} 워드 (.docx)",
-                        data=res_item["docx_bytes"],
-                        file_name=f"report_{m_code}.docx",
-                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        key=f"dl_persist_docx_{m_code}_{idx}",
-                        use_container_width=True,
-                    )
-
-def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text):
-    st.subheader("4️⃣ 대화형 후속 질문 채팅방 (Chatflow) & 3회 반복 일관성 상세 검증기")
-
-    tab_a, tab_c = st.tabs([
-        "💬 [기능 A] 대화형 후속 질문 채팅방 (팝업창 모드 시 1·2·3번 자유 스크롤 지원)",
-        "🔁 [기능 C] 3회 반복 실행 '일관성 vs 차이점' 상세 비교 (파트회의 공유용 워드 .docx 추출)",
-    ])
-
-    with tab_a:
-        if st.session_state.get("chat_popup_mode", False):
-            st.warning(
-                "⏸️ **현재 [팝업 채팅창 모드]가 실행 중이어서 하단 4번 채팅방은 일시 중지되었습니다.**
-
-"
-                "- 화면 우측에 떠 있는 **팝업 채팅창**을 켜둔 채로 **마우스 스크롤 휠을 위아래로 자유롭게 굴려 1번(조회 표) · 2번(그래프 차트) · 3번(AI 리포트)을 마음대로 왔다 갔다 하며 확인**하실 수 있습니다!
-"
-                "- 팝업창 우측 상단의 **[✖ 닫기]** 또는 아래 버튼을 누르면 즉시 원래 4번 채팅방으로 돌아옵니다."
-            )
-            if st.button("🔽 팝업 채팅창 닫고 여기(하단 4번 채팅방)로 복귀하기", key="return_inline_chat_btn", type="primary", use_container_width=True):
-                st.session_state["chat_popup_mode"] = False
-                st.session_state["chat_popup_minimized"] = False
-                st.rerun()
-
-            render_floating_popup_chat_window(
-                target_df=target_df,
-                raw_df=raw_df,
-                active_filter_text=active_filter_text,
-                aux_sheets=aux_sheets,
-                defect_threshold=defect_threshold,
-                rag_knowledge_text=rag_knowledge_text,
-            )
-        else:
-            pop_c1, pop_c2 = st.columns([2.6, 1.4])
-            with pop_c1:
-                st.caption(
-                    f"💡 **현재 1번 조회 데이터({len(target_df):,}건)의 전수 미기입 ID 명단 및 3번 리포트와 100% 연동된 대화방입니다.** "
-                    "우측 버튼을 누르면 **팝업 채팅창**이 뜨며, 팝업을 띄워둔 채로 **1·2·3번 화면을 자유롭게 위아래로 스크롤**할 수 있습니다."
-                )
-            with pop_c2:
-                if st.button("🗗 팝업 채팅창 모드로 열기 (1·2·3번 자유 스크롤)", key="open_floating_popup_btn", type="primary", use_container_width=True):
-                    st.session_state["chat_popup_mode"] = True
-                    st.session_state["chat_popup_minimized"] = False
-                    st.rerun()
-
-            render_chat_messenger_ui(
-                target_df=target_df,
-                raw_df=raw_df,
-                active_filter_text=active_filter_text,
-                aux_sheets=aux_sheets,
-                defect_threshold=defect_threshold,
-                rag_knowledge_text=rag_knowledge_text,
-                key_suffix="inline",
-                chat_height=390,
-            )
-
-    with tab_c:
-        st.markdown(
-            "**🔁 동일 데이터 3회 연속 실행 시 '무엇이 똑같이 유지되고, 무엇이 달라지는지' 상세 비교 검증**
-"
-            "- 단순 글자 수가 아니라 **① 1~3회차 단락별 실제 출력 문장 비교**, **② 3회 모두 똑같이 유지된 핵심 수치·키워드**, "
-            "**③ 회차별로 표현이나 제안이 달라진 차이점**을 정밀 분석하고 **파트회의 공유용 워드(`.docx`)**로 추출합니다."
-        )
-        verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
-        stat_summary_str = "
-
-".join(
-            f"■ {k}
-{v.to_string(index=False)}"
-            for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
-        )
-
-        c_m1, c_m2 = st.columns([1.5, 2.5])
-        with c_m1:
-            bench_model = st.selectbox(
-                "3회 반복 검증할 대상 AI 모델 선택:",
-                options=["local_ollama", "cloud_groq", "cloud_gemini", "mock"],
-                index=0,
-                format_func=lambda x: MODEL_LABELS.get(x, x),
-                key="bench_model_sel",
-            )
-        with c_m2:
-            st.info(f"📌 **검증 대상:** 총 `{len(target_df):,}건` | **사내 기준:** `{defect_threshold}%` | **기준 판정:** `{verdict_now[:45]}...`")
-
-        if st.button("▶️ 3회 연속 실행 및 '일관성 vs 차이점' 상세 비교 시작", type="primary", key="run_3x_bench_btn"):
-            agent_app = build_agent_graph()
-            q_bench = generate_smart_assistant_question(target_df, raw_df, active_filter_text, threshold=defect_threshold)
-
-            compact_sample_str = _build_compact_sample_str(target_df, max_rows=5)
-
-            data_info_bench = (
-                f"[조회 조건]: {active_filter_text or '전체 데이터'}
-"
-                f"[조회 데이터 건수]: {len(target_df)}건
-"
-                f"[적용된 사내 관리 기준값]: {defect_threshold}%
-"
-                f"[사내 기준 자동 판정]: {verdict_now}
-"
-                f"[실제 존재하는 컬럼 목록]: {list(target_df.columns)}\n
-"
-                f"[파이썬 정밀 집계표]
-{stat_summary_str}
-
-"
-                f"[대표 항목 참고용 요약 샘플]
-{compact_sample_str}"
-            )
-
-            if rag_knowledge_text:
-                data_info_bench += f"
-
-[사내 규정 및 참고 지식 (RAG)]
-{rag_knowledge_text}"
-
-            bench_rows = []
-            raw_reports = []
-            parsed_by_run = []
-            prog = st.progress(0, text="1/3회차 실행 중...")
-            total_cnt_str = str(len(target_df))
-
-            for run_i in range(1, 4):
-                prog.progress((run_i - 1) / 3, text=f"🔄 [{MODEL_LABELS.get(bench_model, bench_model)}] {run_i}/3회차 실행 및 단락별 내용 대조 중...")
-                res_i = agent_app.invoke({
-                    "question": q_bench,
-                    "mode": bench_model,
-                    "data_summary": data_info_bench,
-                    "defect_threshold": defect_threshold,
-                    "analysis_result": {},
-                    "report": "",
-                    "elapsed_time": 0.0,
-                })
-                rep_i = str(res_i.get("report", ""))
-                el_i = float(res_i.get("elapsed_time", 0.0))
-                raw_reports.append(rep_i)
-
-                secs = parse_report_into_sections(rep_i)
-                sec_map = {s["구분 항목"]: s["상세 분석 내용"] for s in secs}
-                parsed_by_run.append(sec_map)
-
-                sec_hits = sum(1 for s_num in ["1.", "2.", "3.", "4."] if s_num in rep_i)
-                has_exact_count = "✅ 일치" if total_cnt_str in rep_i else "⚠️ 일부 생략"
-                expected_flag = "확인 필요" if "확인 필요" in verdict_now else "이상 없음"
-                verdict_match = "✅ 100% 일치" if expected_flag in rep_i else "⚠️ 불일치"
-                nums_found = set(re.findall(r"\d+(?:\.\d+)?%", rep_i))
-
-                bench_rows.append({
-                    "실행 회차": f"{run_i}회차",
-                    "AI 모델": MODEL_LABELS.get(bench_model, bench_model),
-                    "소요 시간(초)": el_i,
-                    "4대 필수 목차": f"{sec_hits}/4개 ({int(sec_hits / 4 * 100)}%)",
-                    f"총 건수({total_cnt_str}건)": has_exact_count,
-                    f"기준({defect_threshold}%) 판정": verdict_match,
-                    "인용된 비중(%) 수치": ", ".join(sorted(list(nums_found))[:5]) or "-",
-                })
-
-            def _extract_sec_summary(sec_map: dict, prefix: str) -> str:
-                txt = next((v for k, v in sec_map.items() if prefix in k), "")
-                lines = [l.lstrip("•-*▶ ").strip() for l in str(txt).splitlines() if l.strip()]
-                return "
-".join(f"• {l[:85]}" for l in lines[:3]) if lines else "(내용 없음)"
-
-            sec_comp_rows = [
-                {
-                    "비교 단락 구분": "사내 기준 자동 판정",
-                    "1회차 실행 결과": verdict_now,
-                    "2회차 실행 결과": verdict_now,
-                    "3회차 실행 결과": verdict_now,
-                },
-                {
-                    "비교 단락 구분": "1. 전체 현황 및 요약",
-                    "1회차 실행 결과": _extract_sec_summary(parsed_by_run[0], "1."),
-                    "2회차 실행 결과": _extract_sec_summary(parsed_by_run[1], "1."),
-                    "3회차 실행 결과": _extract_sec_summary(parsed_by_run[2], "1."),
-                },
-                {
-                    "비교 단락 구분": "2. 주요 분류·시나리오 분포",
-                    "1회차 실행 결과": _extract_sec_summary(parsed_by_run[0], "2."),
-                    "2회차 실행 결과": _extract_sec_summary(parsed_by_run[1], "2."),
-                    "3회차 실행 결과": _extract_sec_summary(parsed_by_run[2], "2."),
-                },
-                {
-                    "비교 단락 구분": "3. 품질 리스크·원인 진단",
-                    "1회차 실행 결과": _extract_sec_summary(parsed_by_run[0], "3."),
-                    "2회차 실행 결과": _extract_sec_summary(parsed_by_run[1], "3."),
-                    "3회차 실행 결과": _extract_sec_summary(parsed_by_run[2], "3."),
-                },
-                {
-                    "비교 단락 구분": "4. 실무 조치 제안 (R&R)",
-                    "1회차 실행 결과": _extract_sec_summary(parsed_by_run[0], "4."),
-                    "2회차 실행 결과": _extract_sec_summary(parsed_by_run[1], "4."),
-                    "3회차 실행 결과": _extract_sec_summary(parsed_by_run[2], "4."),
-                },
-            ]
-
-            num_sets = [set(re.findall(r"\d+(?:\.\d+)?%|\d+건", r)) for r in raw_reports]
-            common_nums = sorted(list(num_sets[0] & num_sets[1] & num_sets[2]))
-            all_nums = sorted(list(num_sets[0] | num_sets[1] | num_sets[2]))
-            diff_nums = sorted(list(set(all_nums) - set(common_nums)))
-
-            diff_notes = [
-                f"✅ [3회 모두 100% 동일하게 유지된 사항]: 사내 기준({defect_threshold}%) 자동 판정 배너, 필수 4대 보고서 목차 구조, 핵심 통계 수치({', '.join(common_nums[:8]) if common_nums else f'총 {total_cnt_str}건'})가 1·2·3회차 모두 흔들림 없이 일치합니다.",
-                f"🔍 [회차별로 미세하게 달라진 부분(차이점)]: 1·2단락의 정량 수치는 고정되어 있으나, 3단락(리스크 해석)과 4단락(조치 제안)에서 문장 어미 및 강조 표현이 회차별로 소폭 다르게 서술되었습니다. (수치 인용 차이: {', '.join(diff_nums[:5]) if diff_nums else '없음 — 모든 핵심 수치 동일'})",
-                "💡 [실무 결론]: 숫자 계산은 파이썬 코드가 전담하므로 3회 반복 시에도 데이터 왜곡(환각)은 0건이며, 조치 제안 문장의 미세한 표현 차이만 존재합니다.",
-            ]
-
-            prog.progress(1.0, text="🎉 3회 반복 상세 비교 완료!")
-            st.session_state["consistency_data"] = {
-                "model_name": MODEL_LABELS.get(bench_model, bench_model),
-                "tested_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "metrics_df": pd.DataFrame(bench_rows),
-                "sec_comp_df": pd.DataFrame(sec_comp_rows),
-                "diff_notes": diff_notes,
-                "raw_reports": raw_reports,
-            }
-
-        if st.session_state.get("consistency_data") is not None:
-            c_data = st.session_state["consistency_data"]
-            b_df = c_data["metrics_df"]
-            sec_df = c_data["sec_comp_df"]
-            avg_t = round(float(b_df["소요 시간(초)"].mean()), 2)
-            std_t = round(float(b_df["소요 시간(초)"].std() or 0.0), 2)
-
-            head_c1, head_c2 = st.columns([2.2, 1.3])
-            with head_c1:
-                st.success(
-                    f"📊 **3회 반복 검증 완료 ({c_data['tested_at']}):** 평균 **{avg_t}초** (±{std_t}초) | **핵심 수치·판정 일관성 확인**"
-                )
-            with head_c2:
-                bench_docx_bytes = export_consistency_benchmark_to_docx(target_df, c_data, defect_threshold)
-                st.download_button(
-                    label="📄 파트회의 공유용 3회 검증 결과 워드(.docx) 다운로드",
-                    data=bench_docx_bytes,
-                    file_name="report_3x_consistency_review.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    type="primary",
-                    use_container_width=True,
-                )
-
-            st.markdown("##### ① 1~3회차 정량 채점 및 인용 수치 요약표")
-            st.dataframe(b_df, use_container_width=True, hide_index=True)
-
-            st.markdown("##### ② [핵심 진단] 1·2·3회차 중 무엇이 같고, 무엇이 달라졌나?")
-            for note in c_data["diff_notes"]:
-                st.markdown(f"- {note}")
-
-            st.markdown("##### ③ 1회차 vs 2회차 vs 3회차 단락별 실제 출력 내용 나란히 비교")
-            st.dataframe(sec_df, use_container_width=True, hide_index=True)
-
-            with st.expander("🔎 1회차 · 2회차 · 3회차 리포트 원문 전체 나란히 보기 (클릭)", expanded=False):
-                r_c1, r_c2, r_c3 = st.columns(3)
-                for idx, col_ui in enumerate([r_c1, r_c2, r_c3]):
-                    with col_ui:
-                        st.markdown(f"**■ {idx + 1}회차 원문**")
-                        st.markdown(c_data["raw_reports"][idx])
