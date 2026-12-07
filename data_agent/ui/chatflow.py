@@ -14,11 +14,10 @@ import plotly.express as px
 
 from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
 from data_agent.llm import call_llm
-from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx
+from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
 from data_agent.ui.components import _build_compact_sample_str, style_dataframe_with_colors, get_file_type_badge, build_pipeline_status_html
-
 # ---------------------------------------------------------
 # 🟢 북마크(기록) 처리 함수
 # ---------------------------------------------------------
