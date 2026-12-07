@@ -13,6 +13,7 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import plotly.express as px
 
+# 핵심 수입(import) 완벽 복구
 from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
 from data_agent.llm import call_llm
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
@@ -563,7 +564,8 @@ def render_chat_messenger_ui(
                 st.markdown(msg["content"])
                 if msg.get("matched_df") is not None and len(msg["matched_df"]) > 0:
                     st.caption(f"📌 **전체 {len(target_df)}건 중 질문 조건에 정확히 매칭된 행 ({len(msg['matched_df'])}건):**")
-                    st.dataframe(style_dataframe_with_colors(msg["matched_df"]), use_container_width=True, hide_index=True)
+                    # PyArrow 에러 방지를 위해 astype(str) 처리
+                    st.dataframe(style_dataframe_with_colors(msg["matched_df"].astype(str)), use_container_width=True, hide_index=True)
 
 
 def render_floating_popup_chat_window(
@@ -616,7 +618,8 @@ def render_floating_popup_chat_window(
             with p_t1:
                 render_smart_charts(target_df, key_prefix="float_popup_chart", defect_threshold=defect_threshold)
             with p_t2:
-                st.dataframe(style_dataframe_with_colors(target_df), use_container_width=True, hide_index=True, height=200)
+                # PyArrow 에러 방지를 위해 astype(str) 처리
+                st.dataframe(style_dataframe_with_colors(target_df.astype(str)), use_container_width=True, hide_index=True, height=200)
             with p_t3:
                 saved_res = st.session_state.get("saved_results", {})
                 if saved_res:
@@ -702,7 +705,8 @@ def render_visualization_fragment(
         korean_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
         for t_title, t_df in korean_tables.items():
             st.markdown(f"**■ {t_title}**")
-            st.dataframe(style_dataframe_with_colors(t_df), use_container_width=True, hide_index=True)
+            # PyArrow 에러 방지를 위해 astype(str) 처리
+            st.dataframe(style_dataframe_with_colors(t_df.astype(str)), use_container_width=True, hide_index=True)
 
 
 def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
@@ -911,7 +915,6 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
 
-            # [수정된 부분] 세션 스테이트(메모리)에서 현재 처리 중인 파일명을 가져옵니다!
             current_file_name = st.session_state.get("current_file_sig", "분석데이터_0").rsplit("_", 1)[0]
 
             save_to_history_bookmark(
@@ -950,7 +953,8 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
         def color_models_green(val):
             return "color: #059669; font-weight: bold;" if isinstance(val, str) and ("Groq" in val or "Ollama" in val or "Gemini" in val) else ""
 
-        st.dataframe(pd.DataFrame(matrix_rows).style.map(color_models_green), use_container_width=True, hide_index=True)
+        # PyArrow 에러 방지를 위해 astype(str) 처리
+        st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), use_container_width=True, hide_index=True)
 
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
@@ -1403,14 +1407,16 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                 )
 
             st.markdown("##### ① 1~3회차 정량 채점 및 인용 수치 요약표")
-            st.dataframe(b_df, use_container_width=True, hide_index=True)
+            # PyArrow 에러 방지를 위해 astype(str) 처리
+            st.dataframe(b_df.astype(str), use_container_width=True, hide_index=True)
 
             st.markdown("##### ② [핵심 진단] 1·2·3회차 중 무엇이 같고, 무엇이 달라졌나?")
             for note in c_data["diff_notes"]:
                 st.markdown(f"- {note}")
 
             st.markdown("##### ③ 1회차 vs 2회차 vs 3회차 단락별 실제 출력 내용 나란히 비교")
-            st.dataframe(sec_df, use_container_width=True, hide_index=True)
+            # PyArrow 에러 방지를 위해 astype(str) 처리
+            st.dataframe(sec_df.astype(str), use_container_width=True, hide_index=True)
 
             with st.expander("🔎 1회차 · 2회차 · 3회차 리포트 원문 전체 나란히 보기 (클릭)", expanded=False):
                 r_c1, r_c2, r_c3 = st.columns(3)
