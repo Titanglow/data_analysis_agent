@@ -797,7 +797,8 @@ else:
     render_visualization_fragment(target_df, aux_sheets, defect_threshold)
     st.divider()
     render_agent_analysis_section(
-        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text
+        target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text,
+        active_file_name=active_file_name,
     )
     st.divider()
     render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text)
