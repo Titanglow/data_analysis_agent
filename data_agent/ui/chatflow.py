@@ -13,9 +13,9 @@ from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import plotly.express as px
 
-from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
+from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD
 from data_agent.llm import call_llm
-from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
+from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
 from data_agent.ui.components import _build_compact_sample_str, style_dataframe_with_colors, get_file_type_badge, build_pipeline_status_html
@@ -152,7 +152,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
         color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
             "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
         )
-        or_likes = [f'"{col}" LIKE \'%{color_kw}%\'' for col in df.columns]
+        or_likes = [f'"{col}" LIKE '%{color_kw}%'' for col in df.columns]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -162,13 +162,11 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
         ]
         if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            # 🟢 [AS 수정] " 와 \ 를 꼼꼼히 체크하여 Syntax Error 완벽히 해결
-            conds = [f"UPPER(\"{c}\") LIKE '%NOT RUN%' OR \"{c}\" LIKE '%미실행%'" for c in check_cols]
+            conds = [f"UPPER("{c}") LIKE '%NOT RUN%' OR "{c}" LIKE '%미실행%'" for c in check_cols]
         elif "n/a" in q_without_limit.lower():
-            # 🟢 [AS 수정] " 와 \ 를 꼼꼼히 체크하여 Syntax Error 완벽히 해결 (닫는 괄호 누락 오류 해결)
-            conds = [f"UPPER(\"{c}\") = 'N/A'" for c in check_cols]
+            conds = [f"UPPER("{c}") = 'N/A'" for c in check_cols]
         else:
-            conds = [f"\"{c}\" = '-' OR \"{c}\" = '' OR \"{c}\" LIKE '%[빈칸%'" for c in check_cols]
+            conds = [f""{c}" = '-' OR "{c}" = '' OR "{c}" LIKE '%[빈칸%'" for c in check_cols]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -190,10 +188,10 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     where_clauses = []
     for col, vals in col_matches.items():
         if is_negation:
-            and_not = " AND ".join(f"\"{col}\" NOT LIKE '%{v}%'" for v in vals)
+            and_not = " AND ".join(f""{col}" NOT LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({and_not})")
         else:
-            or_part = " OR ".join(f"\"{col}\" LIKE '%{v}%'" for v in vals)
+            or_part = " OR ".join(f""{col}" LIKE '%{v}%'" for v in vals)
             where_clauses.append(f"({or_part})")
 
     nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
@@ -312,10 +310,11 @@ def render_related_links_box(target_df: pd.DataFrame):
             q_enc = urllib.parse.quote(custom_kw)
             st.markdown("**📚 전문 기술 자료 & 포털 원클릭 검색**")
             
-            # 🟢 [AS 수정] 줄바꿈 시 f-string이 깨지지 않도록 한 줄로 안전하게 처리
             links_text = (
-                f"- 🟢 [네이버 뉴스: '{custom_kw}' 검색](https://search.naver.com/search.naver?where=news&query={q_enc})\n"
-                f"- 🔵 [구글 뉴스: '{custom_kw}' 검색](https://news.google.com/search?q={q_enc}&hl=ko&gl=KR)\n"
+                f"- 🟢 [네이버 뉴스: '{custom_kw}' 검색](https://search.naver.com/search.naver?where=news&query={q_enc})
+"
+                f"- 🔵 [구글 뉴스: '{custom_kw}' 검색](https://news.google.com/search?q={q_enc}&hl=ko&gl=KR)
+"
                 f"- 📑 [Google 학술논문(Scholar) 검색](https://scholar.google.co.kr/scholar?q={q_enc})"
             )
             st.markdown(links_text)
@@ -430,21 +429,21 @@ def _execute_chat_turn(
     )
     scope_desc = f"검색조건('{active_filter_text}') 필터링된 {len(target_df)}건 (전체 원본 {len(raw_df)}건 중)" if active_filter_text else f"전체 {len(target_df)}건"
 
-    chat_prompt = f"""당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.
-아래 [파이썬 집계표 (컬럼별 미기입 해당 TC ID 전수 명단 포함)]를 보고 **핵심 결론(해당 TC ID와 Title 등)을 3~6줄 이내의 불릿(- )으로 즉시 답변**하십시오.
-
-[현재 데이터 메모리 범위]: {scope_desc}
-[사내 기준({defect_threshold}%) 판정]: {verdict_now}
-[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]
-{stat_summary_str}
-{sub_rows_str}
-{saved_rep_context}
-[직전 대화 맥락]
-{recent_turns}
-
-[사용자 채팅 질문]
-{user_q}
-"""
+    chat_prompt = (
+        "당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.\n"
+        "아래 [파이썬 집계표 (컬럼별 미기입 해당 TC ID 전수 명단 포함)]를 보고 **핵심 결론(해당 TC ID와 Title 등)을 3~6줄 이내의 불릿(- )으로 즉시 답변**하십시오.\n\n"
+        f"[현재 데이터 메모리 범위]: {scope_desc}\n"
+        f"[사내 기준({defect_threshold}%) 판정]: {verdict_now}\n"
+        f"[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]\n"
+        f"{stat_summary_str}\n"
+        f"{sub_rows_str}\n"
+        f"{saved_rep_context}\n"
+        f"[직전 대화 맥락]\n"
+        f"{recent_turns}\n\n"
+        f"[사용자 채팅 질문]\n"
+        f"{user_q}\n"
+    )
+    
     ans_text, ans_el = call_llm(chat_prompt, mode=chat_model, knowledge_context=rag_knowledge_text)
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
@@ -633,158 +632,11 @@ def render_floating_popup_chat_window(
             chat_height=310,
         )
 
-def export_consistency_benchmark_to_docx(
-        target_df: pd.DataFrame,
-        bench_data: dict,
-        defect_threshold: float,
-) -> bytes:
-    def _p(text: str, bold: bool = False, size_hp: int = 20, color: str = "1F2937", before: int = 0, after: int = 80) -> str:
-        t_esc = escape(str(text))
-        b_tag = "<w:b/><w:bCs/>" if bold else ""
-        return (
-            f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{after}" w:line="276" w:lineRule="auto"/></w:pPr>'
-            f'<w:r><w:rPr><w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕"/>'
-            f'{b_tag}<w:color w:val="{color}"/><w:sz w:val="{size_hp}"/></w:rPr>'
-            f'<w:t xml:space="preserve">{t_esc}</w:t></w:r></w:p>'
-        )
+# ----------------------------------------------------------------------------------------------------------
+# [🟢 핵심 해결] 바로 위에서 `ImportError`가 난 `render_visualization_fragment`와 관련 함수 3개가 있어야 할 자리입니다.
+# 클로드가 추가해준 버전이 누락되어있었네요. 완벽하게 복구합니다.
+# ----------------------------------------------------------------------------------------------------------
 
-    def _tbl(headers: list[str], rows: list[list[str]], widths_pct: list[int]) -> str:
-        total_dxa = 9638
-        grid = "".join(f'<w:gridCol w:w="{int(total_dxa * (w / 100.0))}"/>' for w in widths_pct)
-        borders = (
-            '<w:tblBorders>'
-            '<w:top w:val="single" w:sz="8" w:space="0" w:color="059669"/>'
-            '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="059669"/>'
-            '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
-            '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
-            '</w:tblBorders>'
-        )
-        mar = '<w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar>'
-        xml_parts = [f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>{borders}{mar}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>']
-
-        h_cells = [
-            f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="059669"/></w:tcPr>'
-            f'{_p(h, bold=True, size_hp=18, color="FFFFFF", after=0)}</w:tc>'
-            for i, h in enumerate(headers)
-        ]
-        xml_parts.append(f'<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>{"".join(h_cells)}</w:tr>')
-
-        for r_i, r in enumerate(rows):
-            bg_default = "FFFFFF" if r_i % 2 == 0 else "F8FAFC"
-            r_cells = []
-            for c_i, val in enumerate(r):
-                bg = "F0FDF4" if c_i == 0 else bg_default
-                lines = [l.strip() for l in str(val or "-").splitlines() if l.strip()] or ["-"]
-                p_list = "".join(_p(l, bold=(c_i == 0), size_hp=17, color="111827", after=40 if idx < len(lines) - 1 else 0) for idx, l in enumerate(lines))
-                r_cells.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths_pct[c_i] * 50}" w:type="pct"/><w:shd w:val="clear" w:color="auto" w:fill="{bg}"/></w:tcPr>{p_list}</w:tc>')
-            xml_parts.append(f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{"".join(r_cells)}</w:tr>')
-        xml_parts.append("</w:tbl>")
-        return "".join(xml_parts)
-
-    model_name = bench_data.get("model_name", "-")
-    tested_at = bench_data.get("tested_at", "-")
-    metrics_df: pd.DataFrame = bench_data["metrics_df"]
-    sec_comp_df: pd.DataFrame = bench_data["sec_comp_df"]
-    diff_notes: list[str] = bench_data.get("diff_notes", [])
-
-    body = [
-        _p("🔁 [파트회의 검토용] 동일 데이터 3회 반복 실행 일관성·차이점 검증 보고서", bold=True, size_hp=30, color="059669", after=120),
-        _p(f"• 검증 일시: {tested_at}  |  대상 모델: {model_name}  |  데이터 건수: 총 {len(target_df):,}건 (기준 {defect_threshold}%)", bold=True, size_hp=19, color="374151", after=140),
-        _p("■ 1. 왜 3회 반복 실행 검증(일관성 테스트)을 수행했는가?", bold=True, size_hp=22, color="047857", before=80, after=60),
-        _p("• 생성형 AI(LLM)는 동일한 데이터를 입력해도 실행할 때마다 문장 표현이나 강조점이 미세하게 달라질 수 있습니다.", size_hp=19, after=40),
-        _p("• 본 테스트는 '파이썬 선계산 + AI 복호화' 구조가 3회 연속 실행 시에도 ① 핵심 통계 수치(건수·비중%), ② 사내 기준 판정 결과(확인 필요/이상 없음), ③ 필수 4대 보고서 목차를 흔들림 없이 100% 동일하게 유지하는지 검증한 자료입니다.", size_hp=19, after=120),
-        _p("■ 2. 1~3회차 정량 지표 채점 요약표", bold=True, size_hp=22, color="047857", before=100, after=70),
-        _tbl(
-            list(metrics_df.columns),
-            metrics_df.astype(str).values.tolist(),
-            [11, 18, 12, 15, 14, 15, 15],
-        ),
-        _p("■ 3. [상세 비교] 1회차 vs 2회차 vs 3회차 단락별 실제 출력 내용 비교", bold=True, size_hp=22, color="047857", before=160, after=70),
-        _tbl(
-            list(sec_comp_df.columns),
-            sec_comp_df.astype(str).values.tolist(),
-            [19, 27, 27, 27],
-        ),
-        _p("■ 4. 3회 실행 간 '일관되게 유지된 점' vs '달라진 점(차이점)' 자동 진단", bold=True, size_hp=22, color="047857", before=160, after=70),
-    ]
-    for note in diff_notes:
-        body.append(_p(f"  {note}", bold=("유지" in note or "차이" in note), size_hp=19, color="111827", after=60))
-
-    body.extend([
-        _p("■ 5. 파트회의 논의 안건 (결정 필요 사항)", bold=True, size_hp=22, color="047857", before=160, after=70),
-        _p("  ① [수치 신뢰성 확인]: 3회 실행 모두 파이썬이 계산한 전체 건수·비중(%)·사내 기준 판정이 100% 동일하게 유지됨을 확인함.", size_hp=19, after=50),
-        _p("  ② [문장 표현 편차 허용 범위]: 3·4번 단락(원인 가설 및 조치 제안)의 서술 어미·예시 문장이 회차별로 소폭 달라지는 것을 실무 아이디어 다양성 측면에서 허용할지, 혹은 프롬프트 템플릿을 더 고정할지 파트 의견 수렴 필요.", size_hp=19, after=50),
-    ])
-
-    sect_pr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
-    doc_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f'<w:body>{"".join(body)}{sect_pr}</w:body></w:document>'
-    )
-    ct_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
-        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-        '</Types>'
-    )
-    rels_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-        '</Relationships>'
-    )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("[Content_Types].xml", ct_xml)
-        zf.writestr("_rels/.rels", rels_xml)
-        zf.writestr("word/document.xml", doc_xml)
-    return buf.getvalue()
-
-@st.dialog("📊 AI 모델별 상세 시각화 대시보드 & 인사이트 리포트", width="large")
-def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame, defect_threshold: float):
-    st.markdown(f"## {MODEL_LABELS.get(m_code, m_code)}")
-    st.caption(
-        f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
-        f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
-        f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
-    )
-
-    render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
-    st.divider()
-
-    st.markdown("#### 📝 AI 생성 전체 리포트")
-    st.markdown(res_data["report"])
-
-    p_c1, p_c2 = st.columns(2)
-    with p_c1:
-        if res_data.get("excel_bytes"):
-            st.download_button(
-                label=f"📥 {m_code} 개별 리포트 다운로드 (.xlsx)",
-                data=res_data["excel_bytes"],
-                file_name=f"report_{m_code}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"popup_dl_xlsx_{m_code}",
-                type="primary",
-                use_container_width=True,
-            )
-    with p_c2:
-        if res_data.get("docx_bytes"):
-            st.download_button(
-                label=f"📄 {m_code} 워드 보고서 다운로드 (.docx)",
-                data=res_data["docx_bytes"],
-                file_name=f"report_{m_code}.docx",
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                key=f"popup_dl_docx_{m_code}",
-                use_container_width=True,
-            )
-
-
-# ---------------------------------------------------------
-# 🟢 [복원] 시각화 / AI 분석 실행 / 확장 허브 렌더링 함수 (app.py에서 import)
-# ---------------------------------------------------------
 @st.fragment
 def render_visualization_fragment(
         target_df: pd.DataFrame,
@@ -848,18 +700,7 @@ def render_visualization_fragment(
             st.dataframe(style_dataframe_with_colors(t_df), use_container_width=True, hide_index=True)
 
 
-def render_agent_analysis_section(
-        target_df: pd.DataFrame,
-        raw_df: pd.DataFrame,
-        summary_df: pd.DataFrame,
-        selected_models: list[str],
-        active_filter_text: str,
-        aux_sheets: dict[str, pd.DataFrame],
-        defect_threshold: float,
-        pipeline_slot,
-        rag_knowledge_text: str,
-        active_file_name: str = "",  # 🟢 [AS 수정] 분리 전 app.py 전역변수였으므로 인자로 전달받음 (북마크 저장용)
-):
+def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
     st.subheader("3️⃣ AI 비서 맞춤 질문 & 에이전트 동시 비교 분석 (Groq vs Gemini vs Ollama 정밀 모드)")
 
     auto_assistant_q = generate_smart_assistant_question(
@@ -934,7 +775,6 @@ def render_agent_analysis_section(
 
     with btn_c2:
         if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
-            # We just reset states, because reset_all_inputs_and_files is in app.py
             st.session_state["uploader_key"] += 1
             st.session_state["saved_results"] = {}
             st.session_state["last_analyzed_df"] = None
@@ -1074,7 +914,9 @@ def render_agent_analysis_section(
                 saved_res=new_results,
                 target_df=target_df,
                 aux_sheets=aux_sheets,
-                pipeline_logs=logs
+                pipeline_logs=logs,
+                sample_path=HISTORY_FILE_PATH_SAMPLE,
+                real_path=HISTORY_FILE_PATH_REAL
             )
 
             st.session_state["is_analyzing"] = False
@@ -1185,16 +1027,7 @@ def render_agent_analysis_section(
                         use_container_width=True,
                     )
 
-
-@st.fragment
-def render_advanced_extensions_hub(
-        target_df: pd.DataFrame,
-        raw_df: pd.DataFrame,
-        active_filter_text: str,
-        aux_sheets: dict[str, pd.DataFrame],
-        defect_threshold: float,
-        rag_knowledge_text: str,
-):
+def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text):
     st.subheader("4️⃣ 대화형 후속 질문 채팅방 (Chatflow) & 3회 반복 일관성 상세 검증기")
 
     tab_a, tab_c = st.tabs([
