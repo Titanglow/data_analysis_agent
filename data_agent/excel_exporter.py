@@ -198,8 +198,78 @@ def summarize_aux_sheets(aux_sheets: dict[str, pd.DataFrame] | None) -> pd.DataF
     return pd.DataFrame(summary_rows)
 
 
+def text_series(s: pd.Series) -> pd.Series:
+    """
+    빈칸(NaN/None)을 ''로 바꾼 문자열 Series.
+    pandas 3.x에서는 astype(str)이 결측값을 'nan' 문자열이 아니라 NaN 그대로 남겨서
+    isin(["", "nan", ...]) 비교에 걸리지 않음 -> 텍스트 컬럼의 빈칸이 미기입으로 집계되지 않던 문제 방지.
+    """
+    return s.astype(object).where(s.notna(), "").astype(str)
+
+
+# ---------------- 결과(판정) 컬럼 상태 분류 ----------------
+# 이전: 모든 컬럼에서 'FAIL' 부분문자열을 찾음 -> 'Pass/Fail Criteria' 컬럼의 기준 문장("FAIL: ...")이
+#       전부 FAIL로 집계되어, FAIL이 하나도 없는 파일도 'FAIL 17건' 등으로 판정/조회됨.
+# 수정: 이름이 결과·상태·판정을 뜻하는 컬럼(기준·기대결과·절차 컬럼 제외)만 보고, 값 자체를 상태로 분류.
+_RESULT_COL_INCLUDE = ("result", "status", "execution", "verdict", "결과", "판정", "상태", "실행")
+_RESULT_COL_EXCLUDE = ("criteria", "expected", "기대", "기준", "procedure", "절차", "precondition", "description", "설명", "step")
+RESULT_STATUS_ORDER = ["PASS", "FAIL", "미실행(Not Run)", "N/A", "Blocked/보류", "미기입(빈칸)", "기타(서술형 등)"]
+
+
+def find_result_columns(df: pd.DataFrame) -> list:
+    out = []
+    for c in df.columns:
+        n = str(c).lower()
+        if any(k in n for k in _RESULT_COL_INCLUDE) and not any(k in n for k in _RESULT_COL_EXCLUDE):
+            out.append(c)
+    return out
+
+
+def classify_result_value(v) -> str:
+    s = "" if v is None else str(v).strip()
+    if s.lower() in ("", "nan", "none", "<na>", "nat", "-", "(빈칸)") or s.startswith("[빈칸"):
+        return "미기입(빈칸)"
+    u = re.sub(r"\s*\[[^\]]+\]", "", s).strip().upper()  # [🎨빨강강조] 같은 태그 제거
+    if not u:
+        return "미기입(빈칸)"
+    if u in ("N/A", "NA", "해당없음", "해당 없음"):
+        return "N/A"
+    if re.fullmatch(r"(NOT\s*RUN|NOT\s*TESTED|NOT\s*EXECUTED|NT|미실행|미수행)", u):
+        return "미실행(Not Run)"
+    if re.fullmatch(r"(FAIL(ED)?|NG|F|불합격|실패)", u) or re.match(r"FAIL(ED)?\b", u):
+        return "FAIL"
+    if re.fullmatch(r"(PASS(ED)?|OK|P|합격|성공)", u) or re.match(r"PASS(ED)?\b", u):
+        return "PASS"
+    if re.fullmatch(r"(BLOCK(ED)?|보류|차단)", u):
+        return "Blocked/보류"
+    return "기타(서술형 등)"
+
+
+def _detect_id_col(df: pd.DataFrame):
+    return next((c for c in df.columns if str(c).upper() in ("ID", "TC ID", "TC_ID", "TC-ID", "번호")), None)
+
+
+def summarize_result_status(df: pd.DataFrame, max_ids: int = 20) -> pd.DataFrame:
+    """결과 컬럼별 PASS/FAIL/미실행/N/A/미기입 건수를 0건까지 명시적으로 집계 (LLM이 '없다'를 정확히 말하도록)"""
+    rows = []
+    id_col = _detect_id_col(df)
+    total = len(df)
+    for col in find_result_columns(df):
+        cls = df[col].map(classify_result_value)
+        vc = cls.value_counts()
+        row = {"결과 컬럼": col, "전체 행 수": total}
+        for k in RESULT_STATUS_ORDER:
+            row[f"{k}(건)"] = int(vc.get(k, 0))
+        if id_col is not None:
+            fail_ids = df.loc[cls == "FAIL", id_col].astype(str).tolist()
+            row["FAIL 해당 ID"] = ", ".join(fail_ids[:max_ids]) + (f" 외 {len(fail_ids) - max_ids}건" if len(fail_ids) > max_ids else "") if fail_ids else "없음"
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFECT_THRESHOLD) -> str:
     cols = df.columns.tolist()
+    result_cols = set(find_result_columns(df))
 
     if is_manufacturing_df(df):
         try:
@@ -217,19 +287,27 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
         if str(col).lower() in ("_polarion", "id", "tc id", "번호", "시트명", "파일명"):
             continue
 
-        s_col = df[col].astype(str).str.strip().str.upper()
-        empty_count = s_col.isin(["-", "", "NAN", "NONE", "(빈칸)", "N/A"]).sum() + s_col.str.startswith("[빈칸").sum()
-        notrun_count = s_col.str.contains("NOT RUN|미실행").sum()
-        fail_count = s_col.str.contains("FAIL|불합격|빨강|주의").sum()
+        s_col = text_series(df[col]).str.strip().str.upper()
+        empty_count = s_col.isin(["-", "", "NAN", "NONE", "<NA>", "(빈칸)", "N/A"]).sum() + s_col.str.startswith("[빈칸").sum()
+        red_count = s_col.str.contains("빨강").sum()  # 셀 배경색 강조 태그
+        if col in result_cols:
+            cls = df[col].map(classify_result_value)
+            notrun_count = int((cls == "미실행(Not Run)").sum())
+            fail_count = int((cls == "FAIL").sum())
+        else:
+            # 결과 컬럼이 아닌 서술형 컬럼(기준·절차 등)의 'FAIL' 단어는 판정으로 세지 않음
+            notrun_count = 0
+            fail_count = 0
 
-        total_defect = empty_count + notrun_count + fail_count
+        total_defect = empty_count + notrun_count + fail_count + red_count
         defect_rate = (total_defect / len(df) * 100) if len(df) > 0 else 0.0
 
         if defect_rate > threshold:
             types = []
-            if empty_count > 0: types.append(f"미기입 {empty_count}건")
-            if notrun_count > 0: types.append(f"미실행/N/A {notrun_count}건")
-            if fail_count > 0: types.append(f"주의/FAIL {fail_count}건")
+            if empty_count > 0: types.append(f"미기입/N/A {empty_count}건")
+            if notrun_count > 0: types.append(f"미실행 {notrun_count}건")
+            if fail_count > 0: types.append(f"FAIL {fail_count}건")
+            if red_count > 0: types.append(f"빨강강조 {red_count}건")
             issue_msgs.append(f"[{col}] {'/'.join(types)}({defect_rate:.1f}%)")
 
     if issue_msgs:
@@ -250,9 +328,13 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
     if len(aux_df) > 0:
         tables["1. 보조 시트 핵심 내용 요약"] = aux_df
 
+    result_status_df = summarize_result_status(df)
+    if len(result_status_df) > 0:
+        tables[f"{len(tables) + 1}. 결과(판정) 컬럼 상태 집계 (PASS·FAIL·미실행·N/A·미기입 구분, 0건 포함)"] = result_status_df
+
     col_status_rows = []
     for col in all_cols:
-        series_str = df[col].astype(str).str.strip()
+        series_str = text_series(df[col]).str.strip()
         empty_cnt = int(series_str.isin(["-", "", "None", "nan", "N/A"]).sum())
         filled_cnt = total_cnt - empty_cnt
         fill_rate = (filled_cnt / total_cnt * 100) if total_cnt > 0 else 0.0

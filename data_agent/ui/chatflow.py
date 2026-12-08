@@ -35,6 +35,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
@@ -419,24 +420,30 @@ def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFra
 
     if is_empty_q or is_na_q or is_notrun_q or is_fail_q:
         mask = pd.Series(False, index=target_df.index)
+        if is_fail_q:
+            # 이전: 모든 컬럼에서 'fail' 부분문자열 검색 -> 'Pass/Fail Criteria' 기준 문장이 전부 걸려 FAIL 0건인 파일도 대부분 행이 조회됨
+            # 수정: 결과·상태 컬럼의 값이 실제 FAIL인 행 + 빨강 강조 셀만
+            r_cols = [c for c in find_result_columns(target_df) if c in check_cols] or find_result_columns(target_df)
+            for col in r_cols:
+                mask |= target_df[col].map(classify_result_value).eq("FAIL")
+            for col in check_cols:
+                mask |= target_df[col].astype(str).str.contains("빨강", na=False)
         for col in check_cols:
-            s_col = target_df[col].astype(str).str.strip()
+            s_col = text_series(target_df[col]).str.strip()
             if is_empty_q and not (is_na_q or is_notrun_q):
-                mask |= s_col.isin(["-", "", "(빈칸)"]) | s_col.str.startswith("[빈칸")
+                mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
             else:
                 if is_empty_q:
-                    mask |= s_col.isin(["-", "", "(빈칸)"]) | s_col.str.startswith("[빈칸")
+                    mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
                 if is_na_q:
                     mask |= s_col.str.upper() == "N/A"
                 if is_notrun_q:
                     mask |= s_col.str.contains("not run|미실행", case=False, na=False)
-                if is_fail_q:
-                    mask |= s_col.str.contains("빨강|주의|fail|불합격", case=False, na=False)
 
         res_sub = target_df[mask]
         if len(res_sub) == 0 and is_empty_q:
             for col in check_cols:
-                s_col = target_df[col].astype(str).str.strip()
+                s_col = text_series(target_df[col]).str.strip()
                 mask |= s_col.str.upper().isin(["N/A", "NOT RUN", "-"])
             res_sub = target_df[mask]
         return res_sub
@@ -517,7 +524,10 @@ def _execute_chat_turn(
         "당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.\n"
         "아래 [파이썬 집계표 (컬럼별 미기입 해당 TC ID 전수 명단 포함)]를 보고 **핵심 결론(해당 TC ID와 Title 등)을 3~6줄 이내의 불릿(- )으로 즉시 답변**하십시오.\n"
         f"사내 기준({defect_threshold}%)은 불량률·미기입·미실행·FAIL 같은 '문제 비율'의 허용 상한입니다. "
-        "작성률·커버리지·통과율처럼 높을수록 좋은 지표에는 '초과'나 🚨를 쓰지 마십시오.\n\n"
+        "작성률·커버리지·통과율처럼 높을수록 좋은 지표에는 '초과'나 🚨를 쓰지 마십시오.\n"
+        "FAIL·미실행·N/A·미기입(빈칸)은 서로 다른 상태입니다. 질문이 특정 상태(예: FAIL)를 물으면 "
+        "[결과(판정) 컬럼 상태 집계]의 해당 건수를 먼저 정확히 답하고(0건이면 'FAIL 0건'이라고 명시), "
+        "다른 상태는 '참고'로 구분해 덧붙이십시오. 미기입이나 미실행을 FAIL로 표현하지 마십시오.\n\n"
         f"[현재 데이터 메모리 범위]: {scope_desc}\n"
         f"[사내 기준({defect_threshold}%) 판정]: {verdict_now}\n"
         f"[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]\n"
