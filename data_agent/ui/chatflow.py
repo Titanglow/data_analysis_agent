@@ -35,7 +35,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
@@ -570,7 +570,7 @@ def render_chat_messenger_ui(
         chat_height: int = 380,
 ):
     stat_summary_str = "\n\n".join(
-        f"■ {k}\n{v.to_string(index=False)}"
+        f"■ {k}\n{table_to_prompt_text(v)}"
         for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
     )
     verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
@@ -924,7 +924,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
 
             agent_app = build_agent_graph()
             stat_summary_str = "\n\n".join(
-                f"■ {k}\n{v.to_string(index=False)}"
+                f"■ {k}\n{table_to_prompt_text(v)}"
                 for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
             )
 
@@ -1394,7 +1394,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
         )
         verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
         stat_summary_str = "\n\n".join(
-            f"■ {k}\n{v.to_string(index=False)}"
+            f"■ {k}\n{table_to_prompt_text(v)}"
             for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
         )
 

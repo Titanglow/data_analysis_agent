@@ -198,6 +198,24 @@ def summarize_aux_sheets(aux_sheets: dict[str, pd.DataFrame] | None) -> pd.DataF
     return pd.DataFrame(summary_rows)
 
 
+def table_to_prompt_text(df: pd.DataFrame) -> str:
+    """
+    LLM 프롬프트용 표 직렬화.
+    이전: DataFrame.to_string() -> 열 맞춤용 공백이 절반 이상을 차지해 프롬프트가 길어지고,
+          Groq(6000자 제한)·작은 ctx에서 '전체 컬럼별 작성 현황' 후반부(Actual Result/Result 미기입 등)가 잘려
+          LLM이 '미기입 0건'처럼 틀린 결론을 냄.
+    수정: '|' 구분 한 줄 형식(공백 패딩 없음), 셀 내 줄바꿈 제거.
+    """
+    if df is None or len(df) == 0:
+        return "(없음)"
+    clean = df.copy()
+    for c in clean.columns:
+        clean[c] = text_series(clean[c]).str.replace(r"[\r\n]+", " ", regex=True).str.strip()
+    lines = [" | ".join(map(str, clean.columns))]
+    lines += [" | ".join(row) for row in clean.astype(str).values.tolist()]
+    return "\n".join(lines)
+
+
 def text_series(s: pd.Series) -> pd.Series:
     """
     빈칸(NaN/None)을 ''로 바꾼 문자열 Series.

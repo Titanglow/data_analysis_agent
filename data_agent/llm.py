@@ -1,5 +1,6 @@
 # data_agent/llm.py
 import os
+import re
 import socket
 import time
 import urllib.error
@@ -49,6 +50,17 @@ def _middle_truncate(text: str, limit: int) -> str:
     tail = int(limit * 0.35)
     head = max(0, limit - tail - len(marker))
     return text[:head] + marker + text[-tail:]
+
+
+def _shrink_prompt(text: str, limit: int) -> str:
+    """
+    길이 제한이 있을 때: 1) 우선순위가 낮은 '대표 항목 참고용 요약 샘플' 블록부터 제거,
+    2) 그래도 길면 앞뒤 보존 가운데 생략. (집계표가 잘려 LLM이 '미기입 0건' 등으로 오판하는 것 방지)
+    """
+    if len(text) <= limit:
+        return text
+    text = re.sub(r"\[대표 항목 참고용 요약 샘플[^\]]*\]\n.*?(?=\n\n\[|\Z)", "", text, flags=re.S)
+    return _middle_truncate(text, limit)
 
 
 def _classify_cloud_error(e: Exception) -> str:
@@ -246,7 +258,7 @@ def call_llm(
             else:
                 test_order = preferred
 
-            safe_prompt = _middle_truncate(prompt, GROQ_PROMPT_CHAR_LIMIT)
+            safe_prompt = _shrink_prompt(prompt, GROQ_PROMPT_CHAR_LIMIT)
             result = None
             errors = []
             transient_fails = 0
