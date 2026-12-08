@@ -431,7 +431,11 @@ if uploaded_files:
                             elif base_cols != cur_cols:
                                 schema_mismatch = True
                             f_copy = f_df.copy()
-                            f_copy.insert(0, "파일명", file_badge_map.get(fname, fname))
+                            # load_and_sync_to_db()가 이미 '파일명' 컬럼을 넣어 주므로 insert 하면 ValueError 발생 -> 값만 덮어쓰기
+                            if "파일명" in f_copy.columns:
+                                f_copy["파일명"] = file_badge_map.get(fname, fname)
+                            else:
+                                f_copy.insert(0, "파일명", file_badge_map.get(fname, fname))
                             merged_dfs.append(f_copy)
                         for k, v in f_aux.items():
                             merged_aux[f"{fname}_{k}"] = v

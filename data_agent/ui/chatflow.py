@@ -6,6 +6,10 @@ import xml.etree.ElementTree as ET
 import re
 import io
 import json
+import os
+import shutil
+import tempfile
+import threading
 import zipfile
 from html import escape
 from pathlib import Path
@@ -27,21 +31,67 @@ from data_agent.ui.components import _build_compact_sample_str, style_dataframe_
 HISTORY_FILE_PATH_REAL = Path("history_real.json")
 HISTORY_FILE_PATH_SAMPLE = Path("history_sample.json")
 
+# 같은 Streamlit 프로세스 안의 여러 세션(사용자)이 동시에 저장/삭제할 때 read-modify-write 경합 방지
+_HISTORY_LOCK = threading.RLock()
 
-def load_history_bookmarks(target_path: Path) -> list:
+
+class HistoryFileCorruptedError(RuntimeError):
+    """히스토리 JSON이 깨져 있어 읽을 수 없을 때 (빈 목록으로 덮어쓰지 않기 위해 사용)"""
+
+
+def _read_history_strict(target_path: Path) -> list:
     if not target_path.exists():
         return []
     try:
         with open(target_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except:
+            data = json.load(f)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise HistoryFileCorruptedError(f"{target_path} 파싱 실패: {e}") from e
+    if not isinstance(data, list):
+        raise HistoryFileCorruptedError(f"{target_path} 형식 오류: list가 아님 ({type(data).__name__})")
+    return data
+
+
+def _backup_corrupted_history(target_path: Path) -> Path:
+    backup = target_path.with_name(f"{target_path.stem}.corrupted_{datetime.now().strftime('%Y%m%d_%H%M%S')}{target_path.suffix}")
+    shutil.copy2(target_path, backup)
+    return backup
+
+
+def _write_history_atomic(target_path: Path, history: list) -> None:
+    # 임시 파일에 다 쓴 뒤 os.replace로 교체 -> 쓰는 도중 중단돼도 기존 파일은 온전히 남음
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target_path.name}.", suffix=".tmp", dir=str(target_path.parent.resolve()))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(history, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, target_path)
+    except BaseException:
+        try:
+            os.remove(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def load_history_bookmarks(target_path: Path) -> list:
+    """화면 표시용 조회: 파일이 깨져 있으면 경고만 띄우고 빈 목록 반환 (파일은 건드리지 않음)"""
+    try:
+        return _read_history_strict(target_path)
+    except HistoryFileCorruptedError as e:
+        st.warning(f"⚠️ 분석 기록 파일을 읽지 못했습니다. 원본 파일은 보존됩니다. ({e})")
+        return []
+    except OSError as e:
+        st.warning(f"⚠️ 분석 기록 파일 접근 실패: {e}")
         return []
 
 
 def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: str, threshold: float, saved_res: dict, target_df: pd.DataFrame, aux_sheets: dict, pipeline_logs: list):
     tgt_path = HISTORY_FILE_PATH_SAMPLE if st.session_state.get("use_sample_data") else HISTORY_FILE_PATH_REAL
-    history = load_history_bookmarks(tgt_path)
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 초 단위 id는 같은 초에 저장된 기록끼리 충돌(일괄 삭제 시 같이 지워짐) -> 마이크로초까지 포함
+    # (화면에서 쓰는 id[5:16] 슬라이스 'MM-DD HH:MM' 형식은 그대로 유지됨)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
     folder_tag = folder_name.strip() if folder_name.strip() else "기타"
 
     df_json = target_df.to_dict(orient="records")
@@ -62,16 +112,24 @@ def save_to_history_bookmark(folder_name: str, file_name: str, active_filter: st
         "aux_sheets": aux_json,
         "logs": pipeline_logs
     }
-    history.append(entry)
-    with open(tgt_path, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
+    with _HISTORY_LOCK:
+        try:
+            history = _read_history_strict(tgt_path)
+        except HistoryFileCorruptedError as e:
+            # 깨진 파일을 빈 목록으로 덮어쓰면 과거 기록 전체가 사라지므로, 먼저 백업본을 남기고 새로 시작
+            backup = _backup_corrupted_history(tgt_path)
+            st.warning(f"⚠️ 기존 분석 기록 파일이 손상되어 `{backup.name}`으로 백업한 뒤 새 파일에 저장합니다. ({e})")
+            history = []
+        history.append(entry)
+        _write_history_atomic(tgt_path, history)
 
 
 def batch_delete_history_bookmarks(tgt_path: Path, ids_to_delete: list):
-    history = load_history_bookmarks(tgt_path)
-    history = [h for h in history if h["id"] not in ids_to_delete]
-    with open(tgt_path, "w", encoding="utf-8") as f:
-        json.dump(history, f, ensure_ascii=False, indent=2)
+    with _HISTORY_LOCK:
+        # 삭제는 손상된 파일이면 진행하지 않음 (HistoryFileCorruptedError를 그대로 올려 호출부에서 표시)
+        history = _read_history_strict(tgt_path)
+        history = [h for h in history if h.get("id") not in ids_to_delete]
+        _write_history_atomic(tgt_path, history)
 
 
 def _detect_mentioned_columns(query_str: str, df_columns: list) -> list:
@@ -882,13 +940,23 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 return m_code, res
 
             executor = ThreadPoolExecutor(max_workers=len(selected_models))
+            failed_models = []
             try:
                 future_map = {executor.submit(_run_single_model, m): m for m in selected_models}
                 done_cnt = 0
                 for future in as_completed(future_map):
-                    m_done, res_done = future.result()
-                    new_results[m_done] = res_done
+                    m_code_f = future_map[future]
                     done_cnt += 1
+                    try:
+                        m_done, res_done = future.result()
+                    except Exception as e:
+                        # 한 모델이 실패해도 나머지 결과는 살리고, UI 잠금(is_analyzing)이 풀리도록 계속 진행
+                        failed_models.append(m_code_f)
+                        msg = f"❌ **{MODEL_LABELS.get(m_code_f, m_code_f)}** 실행 실패: `{type(e).__name__}: {str(e)[:200]}`"
+                        status_box.write(msg)
+                        logs.append(msg)
+                        continue
+                    new_results[m_done] = res_done
                     msg = f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 추론 · 양식 검증 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
                     status_box.write(msg)
                     logs.append(msg)
@@ -902,12 +970,29 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         ),
                         unsafe_allow_html=True,
                     )
+            except Exception:
+                # 예상 못 한 예외에서도 버튼이 잠긴 채로 남지 않도록 해제 후 다시 올림
+                st.session_state["is_analyzing"] = False
+                raise
             finally:
                 executor.shutdown(wait=False, cancel_futures=True)
 
+            if not new_results:
+                st.session_state["is_analyzing"] = False
+                status_box.update(label="❌ 선택한 모든 모델이 실패했습니다. 아래 로그를 확인해 주세요.", state="error", expanded=True)
+                st.session_state["pipeline_logs"] = logs
+                st.error("모든 모델 실행이 실패하여 결과와 북마크를 저장하지 않았습니다.")
+                return
+
             logs.append(f"**[4단계 완료]** 사내 기준(`{defect_threshold}%`) 자동 판정 배너 적용 및 샘플 나열 방지 정제 완료")
             logs.append("**[5단계 완료]** 통합 엑셀(`.xlsx`) 및 페이지 분리형 워드(`.docx`) 보고서 패키징 완료")
-            status_box.update(label="🎉 1~5단계 전 파이프라인 가동 및 정밀 분석 완료!", state="complete", expanded=False)
+            if failed_models:
+                status_box.update(
+                    label=f"⚠️ 일부 모델 실패 ({', '.join(MODEL_LABELS.get(m, m) for m in failed_models)}) · 나머지 {len(new_results)}개 완료",
+                    state="error", expanded=True,
+                )
+            else:
+                status_box.update(label="🎉 1~5단계 전 파이프라인 가동 및 정밀 분석 완료!", state="complete", expanded=False)
 
             st.session_state["saved_results"] = new_results
             st.session_state["last_analyzed_df"] = target_df
@@ -917,16 +1002,20 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
 
             current_file_name = st.session_state.get("current_file_sig", "분석데이터_0").rsplit("_", 1)[0]
 
-            save_to_history_bookmark(
-                folder_name=st.session_state.get("bookmark_folder_name", ""),
-                file_name=current_file_name,
-                active_filter=active_filter_text,
-                threshold=defect_threshold,
-                saved_res=new_results,
-                target_df=target_df,
-                aux_sheets=aux_sheets,
-                pipeline_logs=logs,
-            )
+            try:
+                save_to_history_bookmark(
+                    folder_name=st.session_state.get("bookmark_folder_name", ""),
+                    file_name=current_file_name,
+                    active_filter=active_filter_text,
+                    threshold=defect_threshold,
+                    saved_res=new_results,
+                    target_df=target_df,
+                    aux_sheets=aux_sheets,
+                    pipeline_logs=logs,
+                )
+            except Exception as e:
+                # 북마크 저장 실패가 분석 결과 표시나 버튼 잠금 해제를 막지 않도록 분리
+                st.session_state["pipeline_logs"].append(f"⚠️ 북마크 저장 실패: `{type(e).__name__}: {str(e)[:200]}`")
 
             st.session_state["is_analyzing"] = False
             st.rerun()

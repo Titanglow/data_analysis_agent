@@ -5,14 +5,29 @@ from data_agent.llm import call_llm
 
 
 def _is_tc_dataset(data_summary: str, question: str) -> bool:
-    combined = f"{data_summary} {question}".lower()
+    """
+    TC(테스트케이스) 데이터 여부 판정.
+    - data_summary 전체에는 '미기입 TC ID 전수 명단' 같은 고정 문구가 항상 들어 있어서
+      전체를 스캔하면 제조 데이터도 무조건 TC로 판정됨 -> '[실제 존재하는 컬럼 목록]' 줄만 검사.
+    - 'tc'는 부분문자열(match, batch, etc ...)로 쓰면 오탐이 많으므로 영문 단어 경계로만 매칭.
+    """
+    column_line = ""
+    for line in str(data_summary).splitlines():
+        if line.startswith("[실제 존재하는 컬럼 목록]"):
+            column_line = line
+            break
+    scope = column_line if column_line else str(data_summary)
+    combined = f"{scope} {question}".lower()
+
     tc_keywords = [
         "procedure", "pass/fail", "criteria", "actual result",
         "precondition", "pre-condition", "sub system", "test type",
         "priority", "test technique", "execution status", "not run",
-        "auto_rtc", "rtc-", "domain", "mfc dd", "tc", "_polarion",
+        "auto_rtc", "rtc-", "domain", "mfc dd", "_polarion",
     ]
-    return any(k in combined for k in tc_keywords)
+    if any(k in combined for k in tc_keywords):
+        return True
+    return re.search(r"(?<![a-z])tc(?![a-z])", combined) is not None
 
 
 def _convert_markdown_table_lines(text: str) -> str:
