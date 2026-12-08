@@ -12,7 +12,14 @@ load_dotenv(dotenv_path=ENV_PATH, override=True)
 
 def get_installed_ollama_models() -> list[str]:
     """로컬 PC의 Ollama에 실제 설치된 모델 목록을 조회하고, 추천 모델 목록을 함께 반환합니다."""
-    default_models = ["qwen2.5-coder:7b", "qwen3:8b", "qwen3:4b", "qwen2.5:3b", "llama3.1:8b"]
+    default_models = [
+        "my-qwen4-35b",
+        "llama3.1",
+        "qwen2.5-coder:7b",
+        "qwen3:8b",
+        "qwen3:4b",
+        "qwen2.5:3b",
+        "llama3.1:8b"]
     try:
         req = urllib.request.Request("http://localhost:11434/api/tags", method="GET")
         with urllib.request.urlopen(req, timeout=1.0) as resp:
