@@ -544,6 +544,18 @@ with st.sidebar:
         hist_tab1, hist_tab2 = st.tabs(["🏢 실무 데이터 기록", "💡 샘플 데이터 기록"])
 
 
+        def _short_hist_file_name(name: str, max_len: int = 22) -> str:
+            """사이드바 폭에서 잘리지 않도록 파일명 축약 (시트 접미사 '_ALL' 제거, 확장자 배지 제거, 가운데 생략)"""
+            s = str(name or "")
+            for prefix in ("📊 [Excel] ", "📈 [CSV] ", "📄 [Word] ", "📝 [TXT] ", "📝 [HWP] ", "📁 "):
+                s = s.replace(prefix, "")
+            if s.endswith("_ALL"):
+                s = s[:-4]
+            if len(s) > max_len:
+                keep_tail = 8
+                s = s[: max_len - keep_tail - 1] + "…" + s[-keep_tail:]
+            return s
+
         def _render_history_tab(h_list, is_sample, tgt_path):
             if not h_list:
                 st.caption("저장된 과거 분석 기록이 없습니다.")
@@ -552,13 +564,34 @@ with st.sidebar:
                 for h in h_list:
                     folder_groups.setdefault(h["folder"], []).append(h)
 
-                selected_folder = st.selectbox("📂 폴더 선택", options=list(folder_groups.keys()), key=f"hist_f_{is_sample}")
+                # 폴더 목록: 만든 순서(저장 순서) -> 이름순(대소문자 무시), '기타'는 맨 뒤
+                folder_names = sorted((f for f in folder_groups if f != "기타"), key=lambda f: str(f).casefold())
+                if "기타" in folder_groups:
+                    folder_names.append("기타")
+
+                selected_folder = st.selectbox(
+                    "📂 폴더 선택",
+                    options=folder_names,
+                    format_func=lambda f: f"{f} ({len(folder_groups[f])}건)",
+                    key=f"hist_f_{is_sample}",
+                )
                 if selected_folder:
                     items = folder_groups[selected_folder]
                     items.sort(key=lambda x: x["id"], reverse=True)
 
-                    item_options = {h["id"]: f"[{h['id'][5:16]}] {h['file_name']} (기준 {h.get('threshold', 1.5)}%)" for h in items}
+                    # 라벨은 짧게(월-일 시:분 · 축약 파일명), 전체 정보는 선택 박스 아래 캡션으로 표시
+                    item_options = {h["id"]: f"{h['id'][5:16]} · {_short_hist_file_name(h['file_name'])}" for h in items}
                     selected_id = st.selectbox("📝 불러올 분석 기록 선택", options=list(item_options.keys()), format_func=lambda x: item_options[x], key=f"hist_i_{is_sample}")
+
+                    sel_h = next((h for h in items if h["id"] == selected_id), None)
+                    if sel_h:
+                        model_names = ", ".join(MODEL_LABELS.get(m, m).split("(")[0].strip() for m in (sel_h.get("results") or {}).keys()) or "-"
+                        st.caption(
+                            f"🕒 {sel_h['id'][:19]}  \n"
+                            f"📄 {sel_h.get('file_name', '-')}  \n"
+                            f"🎚️ 기준 {sel_h.get('threshold', 1.5)}% · 🔎 {sel_h.get('filter') or '전체 조회'}  \n"
+                            f"🤖 {model_names}"
+                        )
 
                     if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)

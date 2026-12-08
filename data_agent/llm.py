@@ -1,6 +1,8 @@
 # data_agent/llm.py
 import os
+import socket
 import time
+import urllib.error
 import urllib.request
 import json
 from pathlib import Path
@@ -8,6 +10,88 @@ from dotenv import load_dotenv
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH, override=True)
+
+
+# ---------------- 호출 한도/타임아웃 설정 (.env로 조정 가능) ----------------
+# Ollama 컨텍스트: 기존 4096 고정 -> 한국어 집계표+RAG가 쉽게 넘쳐 앞부분이 잘림. 프롬프트 길이에 맞춰 자동 확장.
+#   2080Ti(11GB) 1장에서 8B Q4 모델 기준 16k 정도까지 무난. 더 크게 쓰려면 OLLAMA_NUM_CTX_MAX 조정.
+OLLAMA_NUM_CTX_MIN = 4096
+OLLAMA_NUM_CTX_MAX = int(os.getenv("OLLAMA_NUM_CTX_MAX", "16384"))
+OLLAMA_TIMEOUT_SEC = float(os.getenv("OLLAMA_TIMEOUT_SEC", "600"))
+CLOUD_TIMEOUT_SEC = float(os.getenv("LLM_CLOUD_TIMEOUT_SEC", "90"))
+# Groq 무료 티어 TPM 한도 때문에 프롬프트를 줄이는 값 (기존 6000자 앞부분만 남기던 방식 -> 앞+뒤 보존)
+GROQ_PROMPT_CHAR_LIMIT = int(os.getenv("GROQ_PROMPT_CHAR_LIMIT", "6000"))
+# 클라우드: 일시 오류(429/5xx/timeout)로 실패한 모델 수가 이 값에 도달하면 중단 (기존: 목록 전체를 끝까지 시도)
+CLOUD_MAX_TRANSIENT_FAILS = 2
+CLOUD_MAX_MODELS_TRIED = 6
+
+
+def _estimate_tokens(text: str) -> int:
+    """보수적 토큰 추정: 한글 1자≈1토큰, 그 외 3자≈1토큰"""
+    hangul = sum(1 for ch in text if "\uac00" <= ch <= "\ud7a3")
+    return hangul + (len(text) - hangul) // 3 + 1
+
+
+def _pick_num_ctx(prompt_text: str, num_predict: int) -> tuple[int, int, bool]:
+    need = _estimate_tokens(prompt_text) + num_predict + 256
+    ctx = max(OLLAMA_NUM_CTX_MIN, ((need + 1023) // 1024) * 1024)
+    return min(ctx, OLLAMA_NUM_CTX_MAX), need, need > OLLAMA_NUM_CTX_MAX
+
+
+def _middle_truncate(text: str, limit: int) -> str:
+    """
+    앞뒤 보존 자르기. 리포트 프롬프트는 맨 끝에 [사용자 질문]과 [필수 출력 목차]가 있어서
+    prompt[:limit]처럼 뒤를 자르면 질문/목차가 먼저 사라짐 -> 가운데(집계표 일부)를 생략.
+    """
+    if len(text) <= limit:
+        return text
+    marker = "\n\n...(입력 길이 제한으로 중간 생략)...\n\n"
+    tail = int(limit * 0.35)
+    head = max(0, limit - tail - len(marker))
+    return text[:head] + marker + text[-tail:]
+
+
+def _classify_cloud_error(e: Exception) -> str:
+    """auth: 키 문제(즉시 중단) / model: 해당 모델 사용 불가(다음 모델) / transient: 한도·타임아웃·서버 오류"""
+    s = f"{type(e).__name__} {e}".lower()
+    code = getattr(e, "status_code", None) or getattr(e, "code", None)
+    if code in (401, 403) or any(k in s for k in ("authentication", "api key not valid", "api_key_invalid", "invalid api key", "permission")):
+        return "auth"
+    if code in (400, 404) or any(k in s for k in ("not found", "not_found", "decommission", "does not exist", "not supported")):
+        return "model"
+    return "transient"
+
+
+def _ollama_generate(base_url: str, payload: dict) -> dict:
+    """Ollama /api/generate 호출. 연결 실패·5xx는 1회 재시도, 응답 시간 초과는 재시도하지 않음(이미 오래 기다림)."""
+    model = payload.get("model", "")
+    data = json.dumps(payload).encode("utf-8")
+    for attempt in range(2):
+        req = urllib.request.Request(
+            f"{base_url}/api/generate", data=data,
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT_SEC) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="ignore")[:200]
+            if e.code == 404:
+                raise RuntimeError(f"Ollama에 '{model}' 모델이 없습니다. 서버에서 `ollama pull {model}` 실행 필요 ({body})") from e
+            if e.code >= 500 and attempt == 0:
+                time.sleep(2)
+                continue
+            raise RuntimeError(f"Ollama HTTP {e.code}: {body}") from e
+        except (TimeoutError, socket.timeout) as e:
+            raise RuntimeError(f"Ollama 응답 시간 초과 ({int(OLLAMA_TIMEOUT_SEC)}초). 입력을 줄이거나 OLLAMA_TIMEOUT_SEC 조정") from e
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, (TimeoutError, socket.timeout)):
+                raise RuntimeError(f"Ollama 응답 시간 초과 ({int(OLLAMA_TIMEOUT_SEC)}초)") from e
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            raise RuntimeError(f"Ollama 서버 연결 실패 ({base_url}): {e.reason}. `ollama serve` 실행 여부 확인") from e
+    raise RuntimeError("Ollama 호출 실패")
 
 
 # LLM 호출이 실패했을 때 반환 텍스트 맨 앞에 붙는 표식 (reporter_node / chatflow에서 실패 여부 판별용)
@@ -101,32 +185,30 @@ def call_llm(
 
             ollama_prompt = f"{sys_prompt}\n\n[사용자 요청]\n{prompt}"
             num_predict = 2048 if mode == "local_ollama_fast" else 2500
+            num_ctx, need_tokens, overflow = _pick_num_ctx(ollama_prompt, num_predict)
 
-            payload = json.dumps({
+            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+            res_json = _ollama_generate(base_url, {
                 "model": local_model,
                 "prompt": ollama_prompt,
                 "stream": False,
                 "options": {
                     "temperature": 0.0,
                     "num_predict": num_predict,
-                    "num_ctx": 4096,
+                    "num_ctx": num_ctx,
                 },
-            }).encode("utf-8")
+            })
+            txt = str(res_json.get("response", "")).strip()
+            if not txt:
+                raise RuntimeError(f"Ollama가 빈 응답을 반환했습니다 (model={local_model})")
 
-            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-            req = urllib.request.Request(
-                f"{base_url}/api/generate",
-                data=payload,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-
-            # [해결] 기존 timeout 180초 -> RAG 대응 600초(10분)로 넉넉하게 연장
-            with urllib.request.urlopen(req, timeout=600.0) as resp:
-                res_json = json.loads(resp.read().decode("utf-8"))
-                txt = res_json.get("response", "").strip()
-                tag = "⚡초고속 1단계" if mode == "local_ollama_fast" else "🔒정밀 2단계"
-                result = f"*(로컬 모델: `{local_model}` | {tag})*\n\n" + txt
+            notes = []
+            if overflow:
+                notes.append(f"> ⚠️ 입력이 약 {need_tokens:,}토큰으로 컨텍스트 한도({num_ctx:,})를 넘어 일부가 잘렸을 수 있습니다.")
+            if res_json.get("done_reason") == "length":
+                notes.append(f"> ⚠️ 출력 길이 한도(num_predict={num_predict})에 도달해 답변이 중간에 끊겼을 수 있습니다.")
+            tag = "⚡초고속 1단계" if mode == "local_ollama_fast" else "🔒정밀 2단계"
+            result = f"*(로컬 모델: `{local_model}` | {tag} | ctx {num_ctx:,})*\n\n" + ("\n".join(notes) + "\n\n" if notes else "") + txt
 
         # 3. Cloud: Groq (실시간 활성 모델 자동 탐색 및 404 모델 완전 배제)
         elif mode == "cloud_groq":
@@ -134,7 +216,8 @@ def call_llm(
                 raise ValueError("Groq API 키가 없습니다 (.env의 GROQ_API_KEY 또는 사이드바 입력).")
 
             from openai import OpenAI
-            client = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key)
+            # timeout 지정 + SDK 내장 재시도(429/5xx/연결 오류, 지수 백오프) 2회
+            client = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key, timeout=CLOUD_TIMEOUT_SEC, max_retries=2)
 
             sys_prompt = "당신은 사내 데이터 분석 전문가입니다. 요청된 데이터를 보고 분석 리포트를 작성하세요."
             if knowledge_context:
@@ -154,7 +237,7 @@ def call_llm(
             # [해결] 확실히 살아있는 가장 범용적인 모델 2개만 선호 리스트에 배치
             preferred = [
                 "llama-3.3-70b-versatile",
-                "mixtral-8x7b-32768"
+                "llama-3.1-8b-instant",
             ]
             if active_models:
                 test_order = [m for m in preferred if m in active_models] + [
@@ -163,11 +246,12 @@ def call_llm(
             else:
                 test_order = preferred
 
-            safe_prompt = prompt[:6000]
+            safe_prompt = _middle_truncate(prompt, GROQ_PROMPT_CHAR_LIMIT)
             result = None
             errors = []
+            transient_fails = 0
 
-            for m_name in test_order:
+            for m_name in test_order[:CLOUD_MAX_MODELS_TRIED]:
                 try:
                     resp = client.chat.completions.create(
                         model=m_name,
@@ -183,11 +267,18 @@ def call_llm(
                         result = f"*(연결 모델: `Groq / {m_name}`)*\n\n" + content
                         break
                 except Exception as e:
-                    errors.append(f"{m_name}: {str(e)[:60]}")
+                    kind = _classify_cloud_error(e)
+                    errors.append(f"{m_name}: {str(e)[:80]}")
+                    if kind == "auth":
+                        raise RuntimeError(f"Groq API 키 인증 실패: {str(e)[:120]}") from e
+                    if kind == "transient":
+                        transient_fails += 1
+                        if transient_fails >= CLOUD_MAX_TRANSIENT_FAILS:
+                            break
                     continue
 
             if result is None:
-                raise RuntimeError(" | ".join(errors[:2]) if errors else "사용 가능한 Groq 모델을 찾지 못했습니다.")
+                raise RuntimeError(" | ".join(errors[-2:]) if errors else "사용 가능한 Groq 모델을 찾지 못했습니다.")
 
         # 4. Cloud: Google Gemini (기존과 동일)
         elif mode == "cloud_gemini":
@@ -195,7 +286,16 @@ def call_llm(
                 raise ValueError("Gemini API 키가 없습니다 (.env의 GOOGLE_API_KEY/GEMINI_API_KEY 또는 사이드바 입력).")
 
             from google import genai
-            client = genai.Client(api_key=google_key)
+            from google.genai import types as genai_types
+            # timeout(ms) + 가능하면 SDK 재시도 옵션 사용 (구버전 SDK면 timeout만)
+            try:
+                http_opts = genai_types.HttpOptions(
+                    timeout=int(CLOUD_TIMEOUT_SEC * 1000),
+                    retry_options=genai_types.HttpRetryOptions(attempts=3),
+                )
+            except Exception:
+                http_opts = genai_types.HttpOptions(timeout=int(CLOUD_TIMEOUT_SEC * 1000))
+            client = genai.Client(api_key=google_key, http_options=http_opts)
 
             sys_prompt = "당신은 사내 데이터 분석 전문가입니다. 요청된 데이터를 보고 분석 리포트를 작성하세요."
             if knowledge_context:
@@ -223,7 +323,8 @@ def call_llm(
 
             result = None
             last_err = None
-            for m_name in test_order:
+            transient_fails = 0
+            for m_name in test_order[:CLOUD_MAX_MODELS_TRIED]:
                 try:
                     resp = client.models.generate_content(model=m_name, contents=gemini_prompt)
                     if resp and resp.text:
@@ -231,6 +332,13 @@ def call_llm(
                         break
                 except Exception as e:
                     last_err = e
+                    kind = _classify_cloud_error(e)
+                    if kind == "auth":
+                        raise RuntimeError(f"Gemini API 키 인증 실패: {str(e)[:120]}") from e
+                    if kind == "transient":
+                        transient_fails += 1
+                        if transient_fails >= CLOUD_MAX_TRANSIENT_FAILS:
+                            break
                     continue
 
             if result is None:
