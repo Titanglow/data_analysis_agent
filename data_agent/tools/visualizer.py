@@ -40,7 +40,7 @@ def validate_uploaded_dataframe(df: pd.DataFrame) -> dict:
 
     for col in all_cols:
         s = pd.Series([str(v).strip() for v in df[col].tolist()])
-        empty_c = int(s.isin(["-", "", "None", "nan", "N/A"]).sum() + s.str.startswith("[빈칸").sum())
+        empty_c = int(s.isin(["-", "", "None", "nan"]).sum() + s.str.startswith("[빈칸").sum())  # N/A는 의도적 기재 -> 제외
         empty_cells += empty_c
         valid_s = s[~s.isin(["-", "", "None", "nan", "N/A"])]
         nunq = valid_s.nunique()
@@ -66,7 +66,7 @@ def validate_uploaded_dataframe(df: pd.DataFrame) -> dict:
     if dup_id_cnt > 0:
         warnings.append(f"식별자([{id_col}]) 중복 {dup_id_cnt}건 감지 → 다중 시트 병합 또는 중복 기재 확인 권장")
     if fill_rate < 85.0:
-        warnings.append(f"전체 셀 작성률 {fill_rate}% (미기입·N/A 비율 {round(100 - fill_rate, 1)}%) → 미기입 항목 점검 필요")
+        warnings.append(f"전체 셀 작성률 {fill_rate}% (미기입 비율 {round(100 - fill_rate, 1)}%, N/A 제외) → 미기입 항목 점검 필요")
 
     return {
         "status": "ok",

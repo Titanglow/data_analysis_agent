@@ -263,6 +263,30 @@ def classify_result_value(v) -> str:
     return "기타(서술형 등)"
 
 
+# 실행해야만 채워지는 칸(실제 결과·결함 ID·수행자·실행일 등). 결과가 미실행(Not Run)인 행에서는 비어 있는 게 정상.
+_EXEC_FIELD_KEYS = ("actual", "defect", "tester", "executed", "execution date", "run date", "bug id",
+                    "실제", "결함", "수행자", "테스터", "실행자", "실행일", "수행일")
+# N/A는 '불필요·해당없음·원복' 등을 의도적으로 기재한 값이므로 미기입(결함)으로 세지 않음 (사용자 기준)
+_BLANK_TOKENS = ["-", "", "NAN", "NONE", "<NA>", "(빈칸)"]
+
+
+def find_exec_field_columns(df: pd.DataFrame) -> list:
+    return [c for c in df.columns if any(k in str(c).lower() for k in _EXEC_FIELD_KEYS)]
+
+
+def notrun_row_mask(df: pd.DataFrame) -> pd.Series:
+    """결과(판정) 컬럼 중 하나라도 '미실행(Not Run)'인 행"""
+    mask = pd.Series(False, index=df.index)
+    for c in find_result_columns(df):
+        mask |= df[c].map(classify_result_value).eq("미실행(Not Run)")
+    return mask
+
+
+def _blank_mask(s: pd.Series) -> pd.Series:
+    u = text_series(s).str.strip().str.upper()
+    return u.isin(_BLANK_TOKENS) | u.str.startswith("[빈칸")
+
+
 def _detect_id_col(df: pd.DataFrame):
     return next((c for c in df.columns if str(c).upper() in ("ID", "TC ID", "TC_ID", "TC-ID", "번호")), None)
 
@@ -301,12 +325,20 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
             pass
 
     issue_msgs = []
+    notrun_mask = notrun_row_mask(df)
+    exec_cols = set(find_exec_field_columns(df))
+    excluded_by_notrun = 0
     for col in cols:
         if str(col).lower() in ("_polarion", "id", "tc id", "번호", "시트명", "파일명"):
             continue
 
         s_col = text_series(df[col]).str.strip().str.upper()
-        empty_count = s_col.isin(["-", "", "NAN", "NONE", "<NA>", "(빈칸)", "N/A"]).sum() + s_col.str.startswith("[빈칸").sum()
+        blank = _blank_mask(df[col])
+        if col in exec_cols:
+            # 미실행 행의 실행결과 칸(Actual Result·Defect ID·Tester 등) 공란은 미기입 결함이 아님 -> 제외
+            excluded_by_notrun += int((blank & notrun_mask).sum())
+            blank = blank & ~notrun_mask
+        empty_count = int(blank.sum())
         red_count = s_col.str.contains("빨강").sum()  # 셀 배경색 강조 태그
         if col in result_cols:
             cls = df[col].map(classify_result_value)
@@ -322,15 +354,16 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
 
         if defect_rate > threshold:
             types = []
-            if empty_count > 0: types.append(f"미기입/N/A {empty_count}건")
+            if empty_count > 0: types.append(f"미기입 {empty_count}건")
             if notrun_count > 0: types.append(f"미실행 {notrun_count}건")
             if fail_count > 0: types.append(f"FAIL {fail_count}건")
             if red_count > 0: types.append(f"빨강강조 {red_count}건")
             issue_msgs.append(f"[{col}] {'/'.join(types)}({defect_rate:.1f}%)")
 
+    note = f" (미실행 행의 실행결과 칸 공란 {excluded_by_notrun}칸은 미기입에서 제외)" if excluded_by_notrun else ""
     if issue_msgs:
-        return f"🚨 [확인 필요 — 사내 기준({threshold}%) 초과] 기준 초과 항목 감지: " + ", ".join(issue_msgs[:4])
-    return f"✅ [이상 없음 — 모든 항목 사내 기준({threshold}%) 충족] 미기입 및 주의 항목이 허용 범위 내에 있습니다."
+        return f"🚨 [확인 필요 — 사내 기준({threshold}%) 초과] 기준 초과 항목 감지: " + ", ".join(issue_msgs[:4]) + note
+    return f"✅ [이상 없음 — 모든 항목 사내 기준({threshold}%) 충족] 미기입 및 주의 항목이 허용 범위 내에 있습니다." + note
 
 
 def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFrame] | None = None, threshold: float = DEFAULT_DEFECT_THRESHOLD) -> dict[str, pd.DataFrame]:
@@ -362,11 +395,17 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
         }])
 
     col_status_rows = []
+    notrun_mask = notrun_row_mask(df)
+    exec_cols = set(find_exec_field_columns(df))
     for col in all_cols:
         series_str = text_series(df[col]).str.strip()
-        empty_cnt = int(series_str.isin(["-", "", "None", "nan", "N/A"]).sum())
-        filled_cnt = total_cnt - empty_cnt
-        fill_rate = (filled_cnt / total_cnt * 100) if total_cnt > 0 else 0.0
+        blank = series_str.isin(["-", "", "None", "nan"])  # N/A는 의도적 기재 -> 미기재 아님
+        na_cnt = int(series_str.str.upper().isin(["N/A", "NA"]).sum())
+        notrun_blank_cnt = int((blank & notrun_mask).sum()) if col in exec_cols else 0
+        empty_cnt = int(blank.sum()) - notrun_blank_cnt
+        filled_cnt = total_cnt - empty_cnt - notrun_blank_cnt
+        need_cnt = total_cnt - notrun_blank_cnt  # 채워져 있어야 하는 행 수(미실행으로 비어 있는 행 제외)
+        fill_rate_str = f"{(filled_cnt / need_cnt * 100):.1f}%" if need_cnt > 0 else "해당없음(전부 미실행)"
         color_cnt = int(series_str.str.contains("배경|빨강|초록|노랑|주황|파랑", regex=True).sum())
 
         valid_vals = series_str[~series_str.isin(["-", "", "None", "nan"])]
@@ -386,7 +425,9 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
             "전체 행 수": total_cnt,
             "기재 완료(건)": filled_cnt,
             "미기재/빈칸(건)": empty_cnt,
-            "데이터 작성률(%)": f"{fill_rate:.1f}%",
+            "미실행으로 인한 공란(건)": notrun_blank_cnt,
+            "N/A 기재(건, 결함 아님)": na_cnt,
+            "데이터 작성률(%)": fill_rate_str,
             "색상강조 표시(건)": color_cnt,
             "고유값 종류(종)": int(valid_vals.nunique()),
             "최다 빈도 내용": top_val,

@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 from pathlib import Path
-from data_agent.excel_exporter import shorten_long_label
+from data_agent.excel_exporter import shorten_long_label, table_to_prompt_text
 
 def _build_compact_sample_str(df: pd.DataFrame, max_rows: int = 5) -> str:
     if df is None or len(df) == 0:
@@ -12,7 +12,7 @@ def _build_compact_sample_str(df: pd.DataFrame, max_rows: int = 5) -> str:
     sub = df[important_cols].head(max_rows).copy()
     for c in sub.columns:
         sub[c] = sub[c].apply(lambda x: shorten_long_label(str(x).replace("\n", " "), 20))
-    return sub.to_string(index=False)
+    return table_to_prompt_text(sub)
 
 
 
