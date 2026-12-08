@@ -1,5 +1,7 @@
 # data_agent/tools/data_loader.py
 import sqlite3
+import urllib.parse
+from contextlib import closing
 import pandas as pd
 import io
 import re
@@ -7,8 +9,18 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import docx
 
-DB_PATH = Path("internal_analysis.db")
+DB_PATH = Path("internal_analysis.db")  # 기본값(하위 호환용). app.py는 세션별 경로를 db_path 인자로 넘김
 TABLE_NAME = "internal_data"
+
+
+def _resolve_db_path(db_path) -> Path:
+    return Path(db_path) if db_path else DB_PATH
+
+
+def _connect_readonly(path: Path) -> sqlite3.Connection:
+    # 수동 SQL 편집기에서 DROP/DELETE/UPDATE 등이 실행되지 않도록 읽기 전용으로 연결
+    uri = "file:" + urllib.parse.quote(path.resolve().as_posix(), safe="/:") + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
 
 
 def _safe_str(val) -> str:
@@ -48,7 +60,7 @@ def _extract_word_content(file_obj) -> pd.DataFrame:
     return pd.DataFrame([{"시트명": "문서본문", "항목_구분": "알림", "내용": "문서에 텍스트가 없습니다.", "순서": 1}])
 
 
-def load_and_sync_to_db(uploaded_file, selected_sheet="ALL") -> tuple[pd.DataFrame, list[str], dict[str, int], dict[str, pd.DataFrame]]:
+def load_and_sync_to_db(uploaded_file, selected_sheet="ALL", db_path=None) -> tuple[pd.DataFrame, list[str], dict[str, int], dict[str, pd.DataFrame]]:
     file_ext = Path(uploaded_file.name).suffix.lower()
     df_dict = {}
 
@@ -105,7 +117,8 @@ def load_and_sync_to_db(uploaded_file, selected_sheet="ALL") -> tuple[pd.DataFra
         combined_df.insert(0, '파일명', uploaded_file.name)
 
     if not combined_df.empty:
-        with sqlite3.connect(DB_PATH) as conn:
+        # 'with sqlite3.connect()'는 커밋만 하고 연결을 닫지 않음(Windows에서 파일 잠김) -> closing으로 확실히 닫기
+        with closing(sqlite3.connect(_resolve_db_path(db_path))) as conn:
             combined_df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)
 
     return combined_df, main_sheets, sheet_counts, aux_sheets
@@ -130,17 +143,19 @@ def filter_by_keywords(df: pd.DataFrame, keywords_str: str, match_all: bool = Fa
     return df[mask]
 
 
-def run_sql_query(query: str) -> pd.DataFrame:
-    if not DB_PATH.exists():
+def run_sql_query(query: str, db_path=None) -> pd.DataFrame:
+    path = _resolve_db_path(db_path)
+    if not path.exists():
         raise FileNotFoundError("DB 파일이 없습니다. 먼저 데이터를 업로드해주세요.")
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(_connect_readonly(path)) as conn:
         return pd.read_sql_query(query, conn)
 
 
-def export_db_to_sql_script(current_sql: str = "") -> bytes:
-    if not DB_PATH.exists():
+def export_db_to_sql_script(current_sql: str = "", db_path=None) -> bytes:
+    path = _resolve_db_path(db_path)
+    if not path.exists():
         return b""
-    with sqlite3.connect(DB_PATH) as conn:
+    with closing(_connect_readonly(path)) as conn:
         dump_lines = [line for line in conn.iterdump()]
 
     header = (

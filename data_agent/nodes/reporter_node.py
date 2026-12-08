@@ -1,7 +1,8 @@
 # data_agent/nodes/reporter_node.py
 import re
 from typing import Any
-from data_agent.llm import call_llm
+from langchain_core.runnables import RunnableConfig
+from data_agent.llm import call_llm, is_llm_failure
 
 
 def _is_tc_dataset(data_summary: str, question: str) -> bool:
@@ -137,26 +138,18 @@ def _ensure_complete_report(
             cleaned = cleaned[:last_newline].strip()
 
     if "4." not in cleaned and "조치 제안" not in cleaned:
-        if is_tc:
-            cleaned += (
-                "\n\n### 4. 실무 조치 제안 (시점별 로드맵 및 R&R)\n"
-                "- **즉시 조치 (24시간 내 / QA·검증팀)**: 미실행(Not Run) 및 결과 미기입(공란/N/A) 항목의 우선순위를 확인하고 중점 카테고리부터 검증을 수행하십시오.\n"
-                "- **단기 대책 (1주 내 / 개발·검증 파트)**: 비중이 집중된 주요 기능 구간의 경계값·예외 처리 테스트 케이스를 보강하십시오.\n"
-                "- **중장기 대책 (1개월 내 / 품질관리 파트)**: 중점 모듈의 회귀 테스트 자동화율을 높이고 부서별 TC 양식 메타데이터를 표준화하십시오."
-            )
-        else:
-            cleaned += (
-                "\n\n### 4. 실무 조치 제안 (시점별 로드맵 및 R&R)\n"
-                "- **즉시 조치 (24시간 내 / 현장관리자)**: 사내 기준 초과 및 이상 징후 발생 구간의 설비 파라미터와 작업 이력을 즉시 점검하십시오.\n"
-                "- **근본 대책 (1개월 내 / 품질·기술팀)**: 반복 발생 유형에 대한 표준 작업서(SOP) 개정 및 예방 점검 주기를 단축하십시오."
-            )
+        # 이전에는 고정된 '조치 제안' 문장을 모델 출력처럼 덧붙였음 -> 지어낸 내용이 섞이지 않도록 안내만 표시
+        cleaned += (
+            "\n\n> ⚠️ 모델 출력에 '4. 실무 조치 제안' 섹션이 없습니다 "
+            "(출력 길이 제한으로 잘렸을 수 있음). 자동으로 내용을 채우지 않았습니다."
+        )
 
     if verdict_banner:
         cleaned = f"> **{verdict_banner}**\n\n{cleaned}"
     return cleaned
 
 
-def reporter_node(state: dict[str, Any]) -> dict[str, Any]:
+def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -> dict[str, Any]:
     question = state.get("question", "현재 데이터의 핵심 현황과 이상 항목, 실무 조치 제안을 정리해 줘.")
     mode = state.get("mode", "local_ollama")
     data_summary = state.get("data_summary", "")
@@ -237,7 +230,21 @@ def reporter_node(state: dict[str, Any]) -> dict[str, Any]:
 ### 4. 실무 조치 제안 (즉시 조치 24h / 근본 대책 1개월 R&R 및 기대 효과)
 """
 
-    raw_report, elapsed = call_llm(prompt, mode=mode)
+    configurable = (config or {}).get("configurable", {}) or {}
+    raw_report, elapsed = call_llm(
+        prompt,
+        mode=mode,
+        api_keys=configurable.get("api_keys"),
+        local_model=configurable.get("local_model"),
+    )
+
+    if is_llm_failure(raw_report):
+        # 실패 안내문을 리포트 정제/보완 로직에 태우지 않고 그대로 실패로 반환
+        return {
+            "report": raw_report,
+            "llm_error": raw_report,
+            "elapsed_time": round(prev_elapsed + elapsed, 2),
+        }
     final_report = _ensure_complete_report(
         raw_report, verdict_banner=verdict_banner, is_tc=is_tc, has_color_cells=has_color_cells
     )

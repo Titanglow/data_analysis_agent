@@ -3,6 +3,9 @@ import os
 import re
 import json
 import sqlite3
+import time
+import uuid
+from contextlib import closing
 from html import escape
 from pathlib import Path
 from datetime import datetime
@@ -65,7 +68,6 @@ from data_agent.tools.data_loader import (
     run_sql_query,
     export_db_to_sql_script,
     extract_knowledge_text,
-    DB_PATH,
     TABLE_NAME,
 )
 from data_agent.tools.visualizer import (
@@ -128,10 +130,44 @@ if "temp_groq_key" not in st.session_state:
 if "temp_gemini_key" not in st.session_state:
     st.session_state["temp_gemini_key"] = ""
 
-ACTIVE_DB_PATH = Path("sample_analysis.db") if st.session_state.get("use_sample_data") else Path("internal_analysis.db")
-import data_agent.tools.data_loader as dl_module
+# ---------------- 세션(사용자)별 SQLite DB ----------------
+# 이전: 모듈 전역 dl_module.DB_PATH를 덮어쓰고 단일 파일/단일 테이블을 replace
+#   -> 서버에서 여러 명이 동시에 쓰면 A의 업로드가 B의 조회 결과를 덮어씀.
+#   -> 또 스크립트 맨 위에서 경로를 한 번만 정해, 샘플 모드에서 업로드한 첫 실행은 실무 데이터가 sample DB에 기록됨.
+# 수정: 브라우저 세션마다 고유 DB 파일을 쓰고, 쓰기/조회 시점마다 현재 모드로 경로를 다시 계산.
+SESSION_DB_DIR = Path(".session_db")
+SESSION_DB_MAX_AGE_SEC = 24 * 3600
 
-dl_module.DB_PATH = ACTIVE_DB_PATH
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _cleanup_stale_session_dbs(_hour_bucket: int) -> int:
+    """24시간 이상 갱신되지 않은 세션 DB 파일 정리 (1시간에 한 번만 실행)"""
+    removed = 0
+    if SESSION_DB_DIR.exists():
+        now = time.time()
+        for f in SESSION_DB_DIR.glob("*.db"):
+            try:
+                if now - f.stat().st_mtime > SESSION_DB_MAX_AGE_SEC:
+                    f.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def _active_db_path() -> Path:
+    if "session_db_id" not in st.session_state:
+        st.session_state["session_db_id"] = uuid.uuid4().hex[:12]
+    kind = "sample" if st.session_state.get("use_sample_data") else "internal"
+    SESSION_DB_DIR.mkdir(exist_ok=True)
+    return SESSION_DB_DIR / f"{kind}_{st.session_state['session_db_id']}.db"
+
+
+def _active_db_download_name() -> str:
+    return "sample_analysis.db" if st.session_state.get("use_sample_data") else "internal_analysis.db"
+
+
+_cleanup_stale_session_dbs(int(time.time() // 3600))
 
 current_theme_is_dark = False
 if CONFIG_FILE.exists() and 'base = "dark"' in CONFIG_FILE.read_text(encoding="utf-8"):
@@ -344,7 +380,7 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
     fake_file = FakeUploadedFile(sample_path)
 
     if sample_path.endswith(('.xlsx', '.csv', '.docx')):
-        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL")
+        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL", db_path=_active_db_path())
         raw_df = raw_df_all
         active_file_name = Path(sample_path).name
         uploaded_files = []
@@ -423,7 +459,7 @@ if uploaded_files:
                     schema_mismatch = False
                     for fname in chosen_multi_names:
                         f_obj = next(f for f in uploaded_files if f.name == fname)
-                        f_df, _, _, f_aux = load_and_sync_to_db(f_obj, selected_sheet="ALL")
+                        f_df, _, _, f_aux = load_and_sync_to_db(f_obj, selected_sheet="ALL", db_path=_active_db_path())
                         if len(f_df) > 0:
                             cur_cols = set(f_df.columns) - {"시트명", "파일명"}
                             if base_cols is None:
@@ -443,13 +479,13 @@ if uploaded_files:
                         st.caption("💡 서로 다른 컬럼 구조의 파일들이 함께 선택되어 '파일명' 기준으로 통합 병합되었습니다.")
                     raw_df = pd.concat(merged_dfs, ignore_index=True) if merged_dfs else pd.DataFrame()
                     if len(raw_df) > 0:
-                        with sqlite3.connect(ACTIVE_DB_PATH) as conn:
+                        with closing(sqlite3.connect(_active_db_path())) as conn:
                             raw_df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)
                     aux_sheets = merged_aux
                     active_file_name = "MULTI_" + "_".join(chosen_multi_names)
 
     if target_upload is not None:
-        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(target_upload, selected_sheet="ALL")
+        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(target_upload, selected_sheet="ALL", db_path=_active_db_path())
         chosen_sheet = "ALL"
 
         if len(sheet_names) > 1:
@@ -466,7 +502,7 @@ if uploaded_files:
             if chosen_sheet == "ALL":
                 raw_df = raw_df_all
             else:
-                raw_df, _, _, _ = load_and_sync_to_db(target_upload, selected_sheet=chosen_sheet)
+                raw_df, _, _, _ = load_and_sync_to_db(target_upload, selected_sheet=chosen_sheet, db_path=_active_db_path())
         else:
             raw_df = raw_df_all
         active_file_name = f"{target_upload.name}_{chosen_sheet}"
@@ -594,25 +630,21 @@ with st.sidebar:
         st.markdown(
             "<span style='font-size: 0.85rem; color: #64748b;'>"
             "사내망 외 환경에서 클라우드 AI를 테스트할 때 사용합니다.<br>"
-            "여기에 입력된 키는 <b>앱 종료 시 소멸(임시 메모리 저장)</b>되어 가장 안전합니다."
+            "여기에 입력된 키는 <b>현재 브라우저 세션에서만 사용</b>되며 다른 사용자와 공유되지 않습니다 (새로고침 시 소멸)."
             "</span>", unsafe_allow_html=True
         )
 
 
-        def apply_keys():
-            if st.session_state.temp_groq_key:
-                os.environ["GROQ_API_KEY"] = st.session_state.temp_groq_key.strip()
-            if st.session_state.temp_gemini_key:
-                os.environ["GEMINI_API_KEY"] = st.session_state.temp_gemini_key.strip()
+        # 이전: 입력 키를 os.environ에 저장 -> 서버 프로세스 전체(모든 사용자)가 같은 키를 쓰고 종료 전까지 남음.
+        #       또 GEMINI_API_KEY로 저장했지만 llm.py는 GOOGLE_API_KEY만 읽어 Gemini 키가 무시됨.
+        # 수정: session_state(temp_groq_key / temp_gemini_key)에만 두고, 호출 시 call_llm(api_keys=...)로 전달.
+        st.text_input("Groq API Key (선택):", type="password", key="temp_groq_key", placeholder="gsk_...")
+        st.text_input("Gemini API Key (선택):", type="password", key="temp_gemini_key", placeholder="AIzaSy...")
 
-
-        st.text_input("Groq API Key (선택):", type="password", key="temp_groq_key", on_change=apply_keys, placeholder="gsk_...")
-        st.text_input("Gemini API Key (선택):", type="password", key="temp_gemini_key", on_change=apply_keys, placeholder="AIzaSy...")
-
-        if os.environ.get("GROQ_API_KEY") and st.session_state.temp_groq_key:
-            st.success("✅ Groq API 임시 활성화 됨")
-        if os.environ.get("GEMINI_API_KEY") and st.session_state.temp_gemini_key:
-            st.success("✅ Gemini API 임시 활성화 됨")
+        if st.session_state.temp_groq_key.strip():
+            st.success("✅ Groq API 임시 활성화 됨 (이 세션 전용)")
+        if st.session_state.temp_gemini_key.strip():
+            st.success("✅ Gemini API 임시 활성화 됨 (이 세션 전용)")
 
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
@@ -682,8 +714,8 @@ with st.sidebar:
             "- `7B / 8B`: 데이터 분석 및 리포트 작성 품질이 가장 우수한 표준 모델\n"
             "- `3B / 4B`: 사양 낮은 PC에서 빠른 속도를 원할 때 쓰는 경량 모델"
         )
-        chosen_ollama = st.selectbox("구동할 로컬 모델 변경", options=ollama_models, index=0)
-        os.environ["LOCAL_MODEL_NAME"] = chosen_ollama
+        # 이전: os.environ["LOCAL_MODEL_NAME"]에 저장 -> 다른 사용자가 바꾸면 내 분석 모델도 바뀜. 세션 값으로만 보관.
+        st.selectbox("구동할 로컬 모델 변경", options=ollama_models, index=0, key="local_model_choice")
 
 pipeline_slot = st.empty()
 
@@ -742,7 +774,7 @@ else:
             st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
         else:
             try:
-                df = run_sql_query(auto_sql)
+                df = run_sql_query(auto_sql, db_path=_active_db_path())
                 st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
                 st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
                 if nl_question.strip():
@@ -763,25 +795,26 @@ else:
         sql_input = st.text_area("수동 SQL 입력", value=auto_sql, height=80)
         if st.button("▶️ 수동 SQL 실행"):
             try:
-                df = run_sql_query(sql_input)
+                df = run_sql_query(sql_input, db_path=_active_db_path())
                 st.success(f"쿼리 실행 성공: {len(df):,}건 조회됨")
                 st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
             except Exception as e:
                 st.error(f"오류: {e}")
 
-        if ACTIVE_DB_PATH.exists():
+        active_db_path = _active_db_path()
+        if active_db_path.exists():
             dl_c1, dl_c2 = st.columns(2)
             with dl_c1:
-                with open(ACTIVE_DB_PATH, "rb") as f:
+                with open(active_db_path, "rb") as f:
                     st.download_button(
                         label="💾 SQLite DB 바이너리 파일 (.db) 다운로드",
                         data=f,
-                        file_name=ACTIVE_DB_PATH.name,
+                        file_name=_active_db_download_name(),
                         mime="application/octet-stream",
                         use_container_width=True,
                     )
             with dl_c2:
-                sql_dump_bytes = export_db_to_sql_script(current_sql=sql_input)
+                sql_dump_bytes = export_db_to_sql_script(current_sql=sql_input, db_path=active_db_path)
                 st.download_button(
                     label="📝 Notepad++ 조회용 SQL 덤프 (.sql) 다운로드",
                     data=sql_dump_bytes,

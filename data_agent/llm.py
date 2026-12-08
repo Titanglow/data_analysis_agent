@@ -10,6 +10,15 @@ ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH, override=True)
 
 
+# LLM 호출이 실패했을 때 반환 텍스트 맨 앞에 붙는 표식 (reporter_node / chatflow에서 실패 여부 판별용)
+LLM_FAILURE_MARKER = "⚠️ [LLM 호출 실패]"
+
+
+def is_llm_failure(text: str) -> bool:
+    """call_llm() 반환 텍스트가 실제 분석 결과가 아니라 실패 안내문인지 판별"""
+    return LLM_FAILURE_MARKER in str(text or "")[:120]
+
+
 def get_installed_ollama_models() -> list[str]:
     """로컬 PC의 Ollama에 실제 설치된 모델 목록을 조회하고, 추천 모델 목록을 함께 반환합니다."""
     default_models = [
@@ -20,7 +29,8 @@ def get_installed_ollama_models() -> list[str]:
         "qwen2.5:3b",
         "llama3.1:8b"]
     try:
-        req = urllib.request.Request("http://localhost:11434/api/tags", method="GET")
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+        req = urllib.request.Request(f"{base_url}/api/tags", method="GET")
         with urllib.request.urlopen(req, timeout=1.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             installed = [m["name"] for m in data.get("models", []) if "name" in m]
@@ -33,33 +43,39 @@ def get_installed_ollama_models() -> list[str]:
 
 
 def _fallback_report(mode_label: str, reason: str) -> str:
-    """API 한도 초과 또는 타임아웃 시 화면 유지용 백업 리포트"""
+    """
+    LLM 호출 실패 안내문.
+    (이전에는 '5M1E 원인 가설' 등 실제 분석처럼 보이는 고정 문장을 반환해서
+     실패가 정상 리포트로 엑셀/워드/히스토리에 저장되는 문제가 있었음 -> 실패임을 명확히 표시만 함)
+    """
     return (
-        f"> 💡 **[알림] {mode_label} 호출 안내**\n"
+        f"> {LLM_FAILURE_MARKER} `{mode_label}`\n"
         f"> - **사유:** `{reason}`\n"
-        f"> - **조치:** 화면 비교가 중단되지 않도록 내장 분석 엔진 결과를 표시합니다.\n\n"
-        "### 1. 핵심 추세 (일자·주차·시간대별 흐름)\n"
-        "- 주차별 전체 생산량은 점진적으로 증가하고 있으나, 특정 공정 라인 및 야간 시간대에 불량 건수가 편중되어 있습니다.\n\n"
-        "### 2. 주요 이상 항목 및 불량 유형 분류\n"
-        "- 평균 불량률 및 사내 기준(1.5%)을 상회하는 주의 구간이 감지되어 집중 점검이 요구됩니다.\n\n"
-        "### 3. 원인 가설 (5M1E 관점 단계별 추론)\n"
-        "- **설비(Machine):** 연속 가동에 따른 설비 가동률 저하 및 노즐/센서 편차가 발생했을 가능성이 있습니다.\n"
-        "- **작업자/교대(Man):** 야간 교대 시간대의 작업 조건 및 육안 검사 편차가 영향을 주었을 가능성이 있습니다.\n\n"
-        "### 4. 실무 조치 제안 (시점별 로드맵 및 R&R)\n"
-        "- **즉시 조치(24시간 내):** [생산팀/설비팀] 기준 초과 라인의 설비 파라미터 및 야간조 작업 표준서(SOP) 즉시 점검\n"
-        "- **근본 대책(1개월 내):** [품질팀/설비팀] 최다 발생 불량유형 집중 개선 및 예방 보전(PM) 주기 단축"
+        "> - 이 내용은 AI 분석 결과가 아닙니다. 모델 실행 상태 / API 키 / 네트워크를 확인한 뒤 다시 실행해 주세요."
     )
 
 
-def call_llm(prompt: str, mode: str = "mock", knowledge_context: str = "") -> tuple[str, float]:
+def call_llm(
+    prompt: str,
+    mode: str = "mock",
+    knowledge_context: str = "",
+    api_keys: dict | None = None,
+    local_model: str | None = None,
+) -> tuple[str, float]:
+    """
+    api_keys: {"groq": "...", "gemini": "..."} - 사용자 세션(사이드바)에서 입력한 키.
+              os.environ에 쓰면 서버의 모든 사용자가 같은 키를 쓰게 되므로 인자로만 전달받음.
+              비어 있으면 .env / 환경변수 값을 사용.
+    local_model: 사용자 세션에서 고른 Ollama 모델명 (없으면 LOCAL_MODEL_NAME 환경변수)
+    """
     start_time = time.time()
-    # override=False: 사이드바(하이브리드 모드)에서 입력한 키가 이미 os.environ에 있으면 그 값을 우선 사용하고,
-    # .env는 비어 있는 키만 채움 (override=True면 매 호출마다 .env 값이 화면 입력 키를 덮어씀)
     load_dotenv(dotenv_path=ENV_PATH, override=False)
 
-    groq_key = (os.getenv("GROQ_API_KEY") or "").strip()
-    google_key = (os.getenv("GOOGLE_API_KEY") or "").strip()
-    local_model = (os.getenv("LOCAL_MODEL_NAME") or "qwen2.5-coder:7b").strip()
+    keys = api_keys or {}
+    groq_key = (keys.get("groq") or os.getenv("GROQ_API_KEY") or "").strip()
+    # 화면/README는 'Gemini 키', 코드는 GOOGLE_API_KEY를 읽어 키가 무시되던 문제 -> 두 이름 모두 허용
+    google_key = (keys.get("gemini") or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+    local_model = (local_model or os.getenv("LOCAL_MODEL_NAME") or "qwen2.5-coder:7b").strip()
 
     try:
         # 1. 테스트 모드 (Mock)
@@ -115,7 +131,7 @@ def call_llm(prompt: str, mode: str = "mock", knowledge_context: str = "") -> tu
         # 3. Cloud: Groq (실시간 활성 모델 자동 탐색 및 404 모델 완전 배제)
         elif mode == "cloud_groq":
             if not groq_key:
-                raise ValueError(".env 파일에 GROQ_API_KEY가 설정되지 않았습니다.")
+                raise ValueError("Groq API 키가 없습니다 (.env의 GROQ_API_KEY 또는 사이드바 입력).")
 
             from openai import OpenAI
             client = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=groq_key)
@@ -176,7 +192,7 @@ def call_llm(prompt: str, mode: str = "mock", knowledge_context: str = "") -> tu
         # 4. Cloud: Google Gemini (기존과 동일)
         elif mode == "cloud_gemini":
             if not google_key:
-                raise ValueError(".env 파일에 GOOGLE_API_KEY가 설정되지 않았습니다.")
+                raise ValueError("Gemini API 키가 없습니다 (.env의 GOOGLE_API_KEY/GEMINI_API_KEY 또는 사이드바 입력).")
 
             from google import genai
             client = genai.Client(api_key=google_key)
@@ -225,7 +241,7 @@ def call_llm(prompt: str, mode: str = "mock", knowledge_context: str = "") -> tu
 
     except Exception as e:
         elapsed = round(time.time() - start_time, 2)
-        return _fallback_report(mode, str(e)[:160]), elapsed
+        return _fallback_report(mode, f"{type(e).__name__}: {str(e)[:200]}"), elapsed
 
     elapsed = round(time.time() - start_time, 2)
     return result, elapsed

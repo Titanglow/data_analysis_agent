@@ -20,6 +20,21 @@ import plotly.express as px
 # 핵심 수입(import) 완벽 복구
 from data_agent.config import MODEL_LABELS, DEFAULT_DEFECT_THRESHOLD, DISTINCT_PALETTE
 from data_agent.llm import call_llm
+
+
+def _llm_runtime_options() -> dict:
+    """
+    현재 사용자 세션의 API 키 / 로컬 모델 선택값.
+    (os.environ 대신 세션 값을 쓰므로 서버의 다른 사용자와 섞이지 않음)
+    ※ ThreadPoolExecutor 작업 스레드에서는 session_state를 읽지 말고, 메인 스레드에서 미리 꺼내 전달할 것.
+    """
+    return {
+        "api_keys": {
+            "groq": str(st.session_state.get("temp_groq_key", "") or "").strip(),
+            "gemini": str(st.session_state.get("temp_gemini_key", "") or "").strip(),
+        },
+        "local_model": st.session_state.get("local_model_choice") or None,
+    }
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
@@ -507,7 +522,11 @@ def _execute_chat_turn(
         f"{user_q}\n"
     )
 
-    ans_text, ans_el = call_llm(chat_prompt, mode=chat_model, knowledge_context=rag_knowledge_text)
+    _opts = _llm_runtime_options()
+    ans_text, ans_el = call_llm(
+        chat_prompt, mode=chat_model, knowledge_context=rag_knowledge_text,
+        api_keys=_opts["api_keys"], local_model=_opts["local_model"],
+    )
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
     rag_badge = " + 📚 RAG 사내 지식 연동" if rag_knowledge_text else ""
@@ -913,6 +932,8 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
 
             status_box = st.status("⚡ 선택한 AI 모델(정밀 모드)들을 동시에 병렬 실행하고 있습니다...", expanded=True)
 
+            llm_opts = _llm_runtime_options()  # 메인 스레드에서 미리 읽어 작업 스레드에 전달
+
             def _run_single_model(m_code: str):
                 enhanced_data_info = data_info
                 if rag_knowledge_text:
@@ -926,7 +947,10 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     "analysis_result": {},
                     "report": "",
                     "elapsed_time": 0.0,
-                })
+                }, config={"configurable": llm_opts})
+                if res.get("llm_error"):
+                    # 실패 안내문을 정상 리포트처럼 엑셀/워드/북마크로 저장하지 않도록 실패 처리
+                    raise RuntimeError(str(res["llm_error"]).replace("\n", " ").replace(">", "").strip()[:300])
                 res["analyzed_at"] = analyzed_at_now
                 res["applied_threshold"] = defect_threshold
                 res["excel_bytes"] = export_analysis_to_excel(
@@ -1388,7 +1412,9 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     "analysis_result": {},
                     "report": "",
                     "elapsed_time": 0.0,
-                })
+                }, config={"configurable": _llm_runtime_options()})
+                if res_i.get("llm_error"):
+                    st.warning(f"⚠️ {run_i}회차 LLM 호출 실패 - 이 회차 결과는 AI 분석이 아닙니다.")
                 rep_i = str(res_i.get("report", ""))
                 el_i = float(res_i.get("elapsed_time", 0.0))
                 raw_reports.append(rep_i)
