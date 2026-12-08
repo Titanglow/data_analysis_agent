@@ -149,6 +149,19 @@ def _ensure_complete_report(
     return cleaned
 
 
+def _threshold_rules(defect_threshold: float) -> str:
+    """
+    기준값 해석 규칙.
+    이전 프롬프트는 '기준 초과(🚨)/기준 이상(🎯) 항목 중심으로 설명'만 지시해서,
+    LLM이 작성률 100%·커버리지 100%처럼 높을수록 좋은 지표까지 '기준 50% 초과 🚨'로 잘못 판정함.
+    """
+    return f"""[사내 기준값 {defect_threshold}% 해석 규칙 — 반드시 준수]
+- 기준값은 '문제 비율'(불량률, 미기입·빈칸 비율, 미실행/N/A 비율, FAIL 비율)의 허용 상한입니다. 문제 비율이 기준을 넘을 때만 🚨(초과)로 표시하십시오.
+- 데이터 작성률, 커버리지, 통과(PASS)율처럼 높을수록 좋은 지표에는 기준값을 적용하지 말고 🚨나 '초과'라는 표현을 쓰지 마십시오. (예: 작성률 100% → '양호')
+- 항목별 분포 비중(%)이 기준 이상인 것은 결함이 아니라 '비중이 큰 중점 관리 구간(🎯)'으로만 표현하십시오.
+- 전체 판정(🚨/✅)은 [사내 기준 자동 판정] 결과를 그대로 따르고, 스스로 다시 판정하지 마십시오."""
+
+
 def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -> dict[str, Any]:
     question = state.get("question", "현재 데이터의 핵심 현황과 이상 항목, 실무 조치 제안을 정리해 줘.")
     mode = state.get("mode", "local_ollama")
@@ -182,7 +195,9 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
 3. 마크다운 표(|)나 HTML 줄바꿈 태그(<br>)를 절대 사용하지 말고, 불릿 리스트(- )로만 깔끔하게 작성하십시오.
 4. 건수와 비중(%)을 표기할 때는 반드시 '48건 (76.2%)'처럼 단위와 공백을 띄어 쓰십시오.
 5. {color_instruction}
-6. 현재 사용자가 설정한 사내 관리 기준값은 **{defect_threshold}%**입니다. 파이썬 집계표에서 `사내 기준({defect_threshold}%) 판정`이 초과(🚨)이거나 기준 이상(🎯)으로 표시된 항목을 중심으로 깊이 있게 설명하십시오.
+6. 현재 사용자가 설정한 사내 관리 기준값은 **{defect_threshold}%**입니다. 아래 [기준값 해석 규칙]에 따라 문제 비율이 기준을 넘은 항목(🚨)과 비중이 큰 중점 관리 구간(🎯)을 구분해 깊이 있게 설명하십시오.
+
+{_threshold_rules(defect_threshold)}
 
 [파이썬 정밀 집계 및 데이터 요약]
 {data_summary}
@@ -213,6 +228,8 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         prompt = f"""당신은 사내 데이터 분석 전문 AI 에이전트입니다.
 아래 [파이썬 정밀 집계 및 데이터 요약](적용된 사내 품질 기준값: {defect_threshold}%)의 실제 수치만 사용하여 상세 분석 리포트를 작성하십시오.
 집계표에 없는 숫자를 절대 지어내지 마시고, 원본 샘플 행을 나열하지 마십시오. 반드시 아래 1~4번 목차만 불릿(-) 리스트로 작성하고 종료하십시오.
+
+{_threshold_rules(defect_threshold)}
 
 [파이썬 정밀 집계 및 데이터 요약]
 {data_summary}

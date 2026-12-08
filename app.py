@@ -306,11 +306,8 @@ class FakeUploadedFile(io.BytesIO):
 
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
-    # 이전: 비밀번호 "2015"를 코드에 하드코딩(공개 저장소에 그대로 노출) -> .env의 ADMIN_PASSWORD 사용
-    admin_pw = os.getenv("ADMIN_PASSWORD", "").strip()
-    if not admin_pw:
-        st.warning("관리자 비밀번호가 설정되지 않았습니다. `.env`에 `ADMIN_PASSWORD=원하는비밀번호`를 추가한 뒤 앱을 다시 실행해 주세요.")
-        return
+    # 기본값 2015 유지(서버 기록 삭제용). 바꾸고 싶으면 .env에 ADMIN_PASSWORD 지정 (빈 값이면 기본값 사용)
+    admin_pw = (os.getenv("ADMIN_PASSWORD") or "").strip() or "2015"
     pwd = st.text_input("관리자 비밀번호를 입력하세요 ", type="password")
     if pwd and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8")):
         st.success("✅ 관리자 인증 완료")
@@ -739,7 +736,18 @@ with st.sidebar:
     st.divider()
     st.subheader("🎚️ 사내 품질 기준값 설정")
 
-    defect_threshold = st.slider("사내 관리 기준값 / 임계치 (%)", 0, 100, 50)
+    # 이전: 정수 슬라이더(0~100, 기본 50) -> 제조 데이터 기준 1.5%를 설정할 수 없었음.
+    # 수정: 0.5 단위 실수 슬라이더, 데이터 유형별 기본값(제조 불량률 1.5% / 그 외 미기입·FAIL 비율 50%)
+    _is_mfg_data = len(raw_df) > 0 and is_manufacturing_df(raw_df)
+    defect_threshold = st.slider(
+        "사내 관리 기준값 / 임계치 (%)",
+        min_value=0.0,
+        max_value=100.0,
+        value=float(DEFAULT_DEFECT_THRESHOLD) if _is_mfg_data else 50.0,
+        step=0.5,
+        key=f"defect_threshold_{'mfg' if _is_mfg_data else 'general'}",
+        help="불량률·미기입률·미실행/FAIL 비율 같은 '문제 비율'의 허용 상한입니다. 이 값을 넘는 항목만 🚨로 판정합니다.",
+    )
 
     fail_rate_val = 0.0
     if 'target_df' in locals() and target_df is not None and len(target_df) > 0:

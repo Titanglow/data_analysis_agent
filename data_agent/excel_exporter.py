@@ -120,8 +120,9 @@ def shorten_long_label(text: str, max_len: int = 24) -> str:
 
 
 def is_manufacturing_df(df: pd.DataFrame) -> bool:
+    # 이전 any(): '생산량'이나 '불량수' 중 하나만 있어도 제조 데이터로 판정 -> 두 컬럼을 함께 쓰는 곳에서 KeyError
     cols = df.columns.tolist()
-    return any(c in cols for c in ["생산량", "불량수"])
+    return all(c in cols for c in ["생산량", "불량수"])
 
 
 def analyze_color_cell_contexts(df: pd.DataFrame) -> pd.DataFrame:
