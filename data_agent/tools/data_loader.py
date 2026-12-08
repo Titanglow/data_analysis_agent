@@ -60,7 +60,7 @@ def _extract_word_content(file_obj) -> pd.DataFrame:
     return pd.DataFrame([{"시트명": "문서본문", "항목_구분": "알림", "내용": "문서에 텍스트가 없습니다.", "순서": 1}])
 
 
-def load_and_sync_to_db(uploaded_file, selected_sheet="ALL", db_path=None) -> tuple[pd.DataFrame, list[str], dict[str, int], dict[str, pd.DataFrame]]:
+def load_and_sync_to_db(uploaded_file, selected_sheet="ALL", db_path=None, write_db: bool = True) -> tuple[pd.DataFrame, list[str], dict[str, int], dict[str, pd.DataFrame]]:
     file_ext = Path(uploaded_file.name).suffix.lower()
     df_dict = {}
 
@@ -116,7 +116,7 @@ def load_and_sync_to_db(uploaded_file, selected_sheet="ALL", db_path=None) -> tu
     if "파일명" not in combined_df.columns and len(combined_df) > 0:
         combined_df.insert(0, '파일명', uploaded_file.name)
 
-    if not combined_df.empty:
+    if write_db and not combined_df.empty:
         # 'with sqlite3.connect()'는 커밋만 하고 연결을 닫지 않음(Windows에서 파일 잠김) -> closing으로 확실히 닫기
         with closing(sqlite3.connect(_resolve_db_path(db_path))) as conn:
             combined_df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)

@@ -2,6 +2,8 @@ import io
 import os
 import re
 import json
+import hmac
+import hashlib
 import sqlite3
 import time
 import uuid
@@ -169,6 +171,52 @@ def _active_db_download_name() -> str:
 
 _cleanup_stale_session_dbs(int(time.time() // 3600))
 
+
+# ---------------- 파일 파싱 / DB 쓰기 캐시 ----------------
+# 이전: Streamlit은 위젯을 하나만 눌러도 스크립트 전체를 다시 실행 -> 매번 엑셀 전체 재파싱 + SQLite 테이블 재기록.
+# 수정: (파일명, 내용 해시, 시트) 기준으로 파싱 결과를 세션에 캐시하고, DB는 내용이 바뀔 때만 다시 씀.
+_PARSE_CACHE_MAX = 6
+
+
+def _file_bytes(file_obj) -> bytes:
+    if hasattr(file_obj, "getvalue"):
+        return file_obj.getvalue()
+    pos = file_obj.tell()
+    file_obj.seek(0)
+    data = file_obj.read()
+    file_obj.seek(pos)
+    return data
+
+
+def _parse_file_cached(file_obj, selected_sheet="ALL"):
+    """반환: (캐시키, (df, sheet_names, sheet_counts, aux_sheets)). DB에는 쓰지 않음."""
+    key = (file_obj.name, hashlib.sha1(_file_bytes(file_obj)).hexdigest(), selected_sheet)
+    cache = st.session_state.setdefault("_parse_cache", {})
+    if key not in cache:
+        file_obj.seek(0)
+        cache[key] = load_and_sync_to_db(file_obj, selected_sheet=selected_sheet, write_db=False)
+        while len(cache) > _PARSE_CACHE_MAX:
+            cache.pop(next(iter(cache)))
+    return key, cache[key]
+
+
+def _sync_df_to_active_db(df: pd.DataFrame, data_key) -> None:
+    """현재 세션 DB에 df를 기록. 같은 데이터가 이미 기록돼 있으면 건너뜀."""
+    path = _active_db_path()
+    state_key = (str(path), data_key)
+    if st.session_state.get("_db_synced_key") == state_key and path.exists():
+        return
+    if len(df) > 0:
+        with closing(sqlite3.connect(path)) as conn:
+            df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)
+    st.session_state["_db_synced_key"] = state_key
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_ollama_models() -> list[str]:
+    # Ollama가 꺼져 있으면 매 실행마다 1초씩 대기하던 조회를 60초 캐시
+    return get_installed_ollama_models()
+
 current_theme_is_dark = False
 if CONFIG_FILE.exists() and 'base = "dark"' in CONFIG_FILE.read_text(encoding="utf-8"):
     current_theme_is_dark = True
@@ -258,8 +306,13 @@ class FakeUploadedFile(io.BytesIO):
 
 @st.dialog("⚙️ 관리자 전용 북마크 센터 (기록 대량 삭제)", width="large")
 def show_admin_dashboard():
+    # 이전: 비밀번호 "2015"를 코드에 하드코딩(공개 저장소에 그대로 노출) -> .env의 ADMIN_PASSWORD 사용
+    admin_pw = os.getenv("ADMIN_PASSWORD", "").strip()
+    if not admin_pw:
+        st.warning("관리자 비밀번호가 설정되지 않았습니다. `.env`에 `ADMIN_PASSWORD=원하는비밀번호`를 추가한 뒤 앱을 다시 실행해 주세요.")
+        return
     pwd = st.text_input("관리자 비밀번호를 입력하세요 ", type="password")
-    if pwd == "2015":
+    if pwd and hmac.compare_digest(pwd.encode("utf-8"), admin_pw.encode("utf-8")):
         st.success("✅ 관리자 인증 완료")
         st.markdown("체크박스를 선택하여 여러 개의 분석 기록을 한 번에 영구 삭제할 수 있습니다.")
 
@@ -380,7 +433,8 @@ if st.session_state.get("use_sample_data") and st.session_state.get("selected_sa
     fake_file = FakeUploadedFile(sample_path)
 
     if sample_path.endswith(('.xlsx', '.csv', '.docx')):
-        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(fake_file, selected_sheet="ALL", db_path=_active_db_path())
+        _sample_key, (raw_df_all, sheet_names, sheet_counts, aux_sheets) = _parse_file_cached(fake_file, selected_sheet="ALL")
+        _sync_df_to_active_db(raw_df_all, _sample_key)
         raw_df = raw_df_all
         active_file_name = Path(sample_path).name
         uploaded_files = []
@@ -455,11 +509,13 @@ if uploaded_files:
                 else:
                     merged_dfs = []
                     merged_aux = {}
+                    merged_keys = []
                     base_cols = None
                     schema_mismatch = False
                     for fname in chosen_multi_names:
                         f_obj = next(f for f in uploaded_files if f.name == fname)
-                        f_df, _, _, f_aux = load_and_sync_to_db(f_obj, selected_sheet="ALL", db_path=_active_db_path())
+                        f_key, (f_df, _, _, f_aux) = _parse_file_cached(f_obj, selected_sheet="ALL")
+                        merged_keys.append(f_key)
                         if len(f_df) > 0:
                             cur_cols = set(f_df.columns) - {"시트명", "파일명"}
                             if base_cols is None:
@@ -478,14 +534,12 @@ if uploaded_files:
                     if schema_mismatch and len(chosen_multi_names) > 1:
                         st.caption("💡 서로 다른 컬럼 구조의 파일들이 함께 선택되어 '파일명' 기준으로 통합 병합되었습니다.")
                     raw_df = pd.concat(merged_dfs, ignore_index=True) if merged_dfs else pd.DataFrame()
-                    if len(raw_df) > 0:
-                        with closing(sqlite3.connect(_active_db_path())) as conn:
-                            raw_df.to_sql(TABLE_NAME, conn, if_exists="replace", index=False)
+                    _sync_df_to_active_db(raw_df, ("MULTI", tuple(merged_keys)))
                     aux_sheets = merged_aux
                     active_file_name = "MULTI_" + "_".join(chosen_multi_names)
 
     if target_upload is not None:
-        raw_df_all, sheet_names, sheet_counts, aux_sheets = load_and_sync_to_db(target_upload, selected_sheet="ALL", db_path=_active_db_path())
+        _all_key, (raw_df_all, sheet_names, sheet_counts, aux_sheets) = _parse_file_cached(target_upload, selected_sheet="ALL")
         chosen_sheet = "ALL"
 
         if len(sheet_names) > 1:
@@ -501,10 +555,13 @@ if uploaded_files:
             )
             if chosen_sheet == "ALL":
                 raw_df = raw_df_all
+                _sync_df_to_active_db(raw_df, _all_key)
             else:
-                raw_df, _, _, _ = load_and_sync_to_db(target_upload, selected_sheet=chosen_sheet, db_path=_active_db_path())
+                _sheet_key, (raw_df, _, _, _) = _parse_file_cached(target_upload, selected_sheet=chosen_sheet)
+                _sync_df_to_active_db(raw_df, _sheet_key)
         else:
             raw_df = raw_df_all
+            _sync_df_to_active_db(raw_df, _all_key)
         active_file_name = f"{target_upload.name}_{chosen_sheet}"
 
 new_file_sig = f"{active_file_name}_{len(raw_df)}"
@@ -737,7 +794,7 @@ with st.sidebar:
         st.success(f"✅ {len(rag_files)}개의 사내 지식 문서 내용 주입 대기 중")
 
     st.divider()
-    ollama_models = get_installed_ollama_models()
+    ollama_models = _cached_ollama_models()
     with st.expander("🖥️ 로컬 Ollama 상세 설정 & 모델 안내 (클릭)", expanded=False):
         st.markdown(
             "**왜 로컬 모델(Ollama)을 쓰나요?**\n"
@@ -847,7 +904,14 @@ else:
                         use_container_width=True,
                     )
             with dl_c2:
-                sql_dump_bytes = export_db_to_sql_script(current_sql=sql_input, db_path=active_db_path)
+                # .sql 덤프(DB 전체 iterdump)를 매 실행마다 만들던 것 -> DB 내용/SQL이 같으면 재사용
+                _dump_key = (st.session_state.get("_db_synced_key"), active_db_path.stat().st_mtime_ns, sql_input)
+                _dump_cache = st.session_state.get("_sql_dump_cache")
+                if _dump_cache and _dump_cache[0] == _dump_key:
+                    sql_dump_bytes = _dump_cache[1]
+                else:
+                    sql_dump_bytes = export_db_to_sql_script(current_sql=sql_input, db_path=active_db_path)
+                    st.session_state["_sql_dump_cache"] = (_dump_key, sql_dump_bytes)
                 st.download_button(
                     label="📝 Notepad++ 조회용 SQL 덤프 (.sql) 다운로드",
                     data=sql_dump_bytes,

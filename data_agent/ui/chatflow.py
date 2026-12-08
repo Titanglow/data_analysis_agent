@@ -375,7 +375,13 @@ def render_related_links_box(target_df: pd.DataFrame):
 
     with st.expander(f"🌐 분석 데이터 연관 뉴스 & 외부 기술 자료 링크 자동 추천 (키워드: `{search_query}`)", expanded=False):
         custom_kw = st.text_input("🔎 연관 뉴스/기술자료 검색 키워드 (직접 수정 가능):", value=search_query)
-        news_items = fetch_related_news_links(custom_kw, max_items=4)
+        # 이전: 접혀 있어도 매 실행마다 데이터 값(불량유형/Domain 등)을 Google News로 전송 -> 사용자가 켤 때만 외부 조회
+        allow_external = st.toggle(
+            "🌐 Google 뉴스 실시간 헤드라인 조회 (켜면 위 키워드가 외부로 전송됩니다)",
+            value=False,
+            key="allow_external_news",
+        )
+        news_items = fetch_related_news_links(custom_kw, max_items=4) if allow_external else []
 
         c_news, c_ref = st.columns([2, 1])
         with c_news:
@@ -1081,12 +1087,25 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     threshold=defect_threshold, analyzed_at=saved[m].get("analyzed_at"),
                 )
 
-        combined_excel_bytes = export_combined_analysis_to_excel(
-            popup_df, saved, MODEL_LABELS, aux_sheets=saved_aux, threshold=defect_threshold
+        # 이전: 클릭할 때마다 종합 엑셀/워드를 새로 생성(내부 iterrows 전수 스캔) -> 결과·기준값·데이터가 같으면 재사용
+        _export_key = (
+            tuple((m, saved[m].get("analyzed_at"), len(str(saved[m].get("report", "")))) for m in sorted(saved)),
+            float(defect_threshold),
+            len(popup_df),
+            tuple(map(str, popup_df.columns)),
+            tuple(sorted(map(str, (saved_aux or {}).keys()))),
         )
-        combined_docx_bytes = export_combined_analysis_to_docx(
-            popup_df, saved, MODEL_LABELS, threshold=defect_threshold
-        )
+        _export_cache = st.session_state.get("_combined_export_cache")
+        if _export_cache and _export_cache[0] == _export_key:
+            combined_excel_bytes, combined_docx_bytes = _export_cache[1], _export_cache[2]
+        else:
+            combined_excel_bytes = export_combined_analysis_to_excel(
+                popup_df, saved, MODEL_LABELS, aux_sheets=saved_aux, threshold=defect_threshold
+            )
+            combined_docx_bytes = export_combined_analysis_to_docx(
+                popup_df, saved, MODEL_LABELS, threshold=defect_threshold
+            )
+            st.session_state["_combined_export_cache"] = (_export_key, combined_excel_bytes, combined_docx_bytes)
 
         top_c1, top_c2, top_c3 = st.columns([1.4, 1.3, 1.3])
         with top_c1:
