@@ -12,24 +12,32 @@ load_dotenv(dotenv_path=ENV_PATH, override=True)
 
 def get_installed_ollama_models() -> list[str]:
     """로컬 PC의 Ollama에 실제 설치된 모델 목록을 조회하고, 추천 모델 목록을 함께 반환합니다."""
-    default_models = [
-        "my-qwen4-35b",
-        "llama3.1",
-        "qwen2.5-coder:7b",
-        "qwen3:8b",
-        "qwen3:4b",
-        "qwen2.5:3b",
-        "llama3.1:8b"]
+    # .env에서 불러온 모델명을 무조건 1순위(맨 앞)에 둡니다.
+    default_model = os.getenv("LOCAL_MODEL_NAME", "Qwen4-35B-A3B")
+
+    # 기본 목록 세팅 (default_model이 가장 앞에 위치)
+    default_models = [default_model, "qwen2.5-coder:7b", "qwen3:8b", "llama3.1:8b"]
+
     try:
+        # Ollama가 켜져 있으면 모델 목록을 가져옴
         req = urllib.request.Request("http://localhost:11434/api/tags", method="GET")
         with urllib.request.urlopen(req, timeout=1.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             installed = [m["name"] for m in data.get("models", []) if "name" in m]
+
+            # 설치된 목록에 기본 모델들이 없으면 추가해 줌
             for m in default_models:
                 if m not in installed:
                     installed.append(m)
-            return installed if installed else default_models
+
+            # .env에 지정된 모델(Qwen4-35B-A3B)을 무조건 맨 앞으로 강제 이동
+            if default_model in installed:
+                installed.remove(default_model)
+                installed.insert(0, default_model)
+
+            return installed
     except Exception:
+        # Ollama가 안 켜져 있거나 llama.cpp 연결 중이면 그냥 기본 목록 반환
         return default_models
 
 
