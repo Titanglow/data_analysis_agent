@@ -331,6 +331,17 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
     result_status_df = summarize_result_status(df)
     if len(result_status_df) > 0:
         tables[f"{len(tables) + 1}. 결과(판정) 컬럼 상태 집계 (PASS·FAIL·미실행·N/A·미기입 구분, 0건 포함)"] = result_status_df
+    elif not is_manufacturing_df(df) and any(
+        k in str(c).lower() for c in df.columns
+        for k in ("procedure", "precondition", "pre-condition", "test step", "expected", "criteria", "tc id", "priority", "절차", "기대결과")
+    ):
+        # TC 절차서처럼 결과(PASS/FAIL) 칸이 없는 파일: 'FAIL 0건'으로 오해하지 않도록 판정 불가임을 명시
+        # (제조 데이터·워드 문서 등 TC가 아닌 데이터에는 붙이지 않음)
+        tables[f"{len(tables) + 1}. 결과(판정) 컬럼 확인"] = pd.DataFrame([{
+            "항목": "결과(판정) 컬럼",
+            "상태": "없음",
+            "의미": "PASS/FAIL·미실행 결과 칸이 없는 파일(예: TC 절차서)이므로 FAIL 여부는 판정할 수 없음. 미기입 현황과 항목별 분포로 분석.",
+        }])
 
     col_status_rows = []
     for col in all_cols:
