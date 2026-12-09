@@ -550,6 +550,42 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
     return tables
 
 
+def key_issue_facts(tables: dict[str, pd.DataFrame], top_n: int = 3) -> str:
+    """
+    LLM이 그대로 옮겨 쓸 핵심 숫자 한 줄.
+    소형 모델(llama3.1 8B)이 기준 이내(✅) 판정을 보고 '미기입 0건'이라고 지어내는 문제가 있어,
+    미기입·오기 의심 상위 컬럼과 품질 점검 건수를 미리 계산해 문장으로 넣어 줌.
+    """
+    parts = []
+    status = next((v for k, v in tables.items() if "전체 컬럼별 데이터 작성 현황" in k), None)
+    if status is not None and len(status) > 0:
+        blank_col = "미기재/빈칸(건)"
+        susp_col = next((c for c in status.columns if str(c).startswith("오기 의심")), None)
+        total = int(status["전체 행 수"].iloc[0]) if "전체 행 수" in status.columns else 0
+
+        def _top(col, label):
+            if col is None or col not in status.columns:
+                return f"{label} 0건"
+            s = status[["컬럼(항목)명", col]].copy()
+            s = s[s[col].astype(int) > 0].sort_values(col, ascending=False).head(top_n)
+            if len(s) == 0:
+                return f"{label} 0건(전 컬럼)"
+            items = [f"{r['컬럼(항목)명']} {int(r[col])}건({int(r[col]) / total * 100:.1f}%)" if total else f"{r['컬럼(항목)명']} {int(r[col])}건"
+                     for _, r in s.iterrows()]
+            return f"{label} 상위: " + ", ".join(items)
+
+        parts.append(_top(blank_col, "미기입"))
+        parts.append(_top(susp_col, "오기 의심"))
+    for k in tables:
+        m = re.search(r"TC 품질 점검① .*?\((\d+)건\)", k)
+        if m:
+            parts.append(f"기대결과 누락 TC {m.group(1)}건")
+        m = re.search(r"TC 품질 점검② 중복 의심 TC \((\d+)묶음", k)
+        if m:
+            parts.append(f"중복 의심 {m.group(1)}묶음")
+    return " / ".join(parts)
+
+
 TC_QUALITY_TABLE_MAX_ROWS = 30  # 화면·엑셀·프롬프트 길이 보호용 (전체 건수는 제목에 표시)
 
 

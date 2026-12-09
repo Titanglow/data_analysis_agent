@@ -35,7 +35,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
     parse_llm_check_output, parse_llm_verify_output,
@@ -1028,10 +1028,9 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             )
 
             agent_app = build_agent_graph()
-            stat_summary_str = "\n\n".join(
-                f"■ {k}\n{table_to_prompt_text(v)}"
-                for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
-            )
+            _stat_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+            stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _stat_tables.items())
+            facts_now = key_issue_facts(_stat_tables)
 
             compact_sample_str = _build_compact_sample_str(target_df, max_rows=5)
 
@@ -1041,6 +1040,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 f"[조회 데이터 건수]: {len(target_df)}건 (전체 원본 {len(raw_df)}건)\n"
                 f"[적용된 사내 관리 기준값]: {defect_threshold}%\n"
                 f"[사내 기준 자동 판정]: {verdict_now}\n"
+                f"[핵심 숫자 (리포트에 이 숫자를 그대로 사용)]: {facts_now}\n"
                 f"[실제 존재하는 컬럼 목록]: {list(target_df.columns)}\n\n"
                 f"[파이썬 정밀 집계표 (미기입 TC ID 전수 명단 포함)]\n{stat_summary_str}\n\n"
                 f"[대표 항목 참고용 요약 샘플 (인용 참고용이며 리포트에 절대 나열하지 말 것)]\n{compact_sample_str}"
@@ -1498,10 +1498,9 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
             "**③ 회차별로 표현이나 제안이 달라진 차이점**을 정밀 분석하고 **파트회의 공유용 워드(`.docx`)**로 추출합니다."
         )
         verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
-        stat_summary_str = "\n\n".join(
-            f"■ {k}\n{table_to_prompt_text(v)}"
-            for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
-        )
+        _bench_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+        stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _bench_tables.items())
+        facts_bench = key_issue_facts(_bench_tables)
 
         c_m1, c_m2 = st.columns([1.5, 2.5])
         with c_m1:
@@ -1526,6 +1525,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                 f"[조회 데이터 건수]: {len(target_df)}건\n"
                 f"[적용된 사내 관리 기준값]: {defect_threshold}%\n"
                 f"[사내 기준 자동 판정]: {verdict_now}\n"
+                f"[핵심 숫자 (리포트에 이 숫자를 그대로 사용)]: {facts_bench}\n"
                 f"[실제 존재하는 컬럼 목록]: {list(target_df.columns)}\n\n"
                 f"[파이썬 정밀 집계표]\n{stat_summary_str}\n\n"
                 f"[대표 항목 참고용 요약 샘플]\n{compact_sample_str}"
