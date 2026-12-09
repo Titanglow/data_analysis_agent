@@ -22,8 +22,9 @@
    │  ├─ render_smart_charts()       : 단일값 배제 + 4대 KPI 카드 + TOP 차트 + 시나리오 그룹핑 차트
    │  ├─ summarize_result_status()   : [W50] 결과(Result) 컬럼 값으로 PASS/FAIL/미실행/N/A/Blocked/미기입 집계 + FAIL ID
    │  │                                 (기준 문장 속 'FAIL' 단어는 집계 안 함, 결과 컬럼 없으면 'FAIL 판정 불가')
-   │  ├─ build_korean_stat_tables()  : 결과 상태 집계표 + 컬럼별 작성현황(미기입 / 미실행으로 인한 공란 / N/A 기재 분리)
-   │  └─ evaluate_threshold_verdict(): 사내 기준(%) 초과 판정 (N/A 제외, 미실행 행의 실행결과 칸 공란 제외)
+   │  ├─ suspect_value_mask()        : [12/9] '-'·'#' 등 특수문자만, 또는 한 글자만 쓴 칸 = 오기 의심 (코드형·숫자 컬럼 제외)
+   │  ├─ build_korean_stat_tables()  : 결과 상태 집계표 + 컬럼별 작성현황(미기입 / 오기 의심 / 미실행으로 인한 공란 / N/A 기재 분리)
+   │  └─ evaluate_threshold_verdict(): 사내 기준(%) 초과 판정 (미기입+오기 의심+미실행+FAIL, N/A 제외, 미실행 행의 실행결과 칸 공란 제외)
    ▼
 ④ app.py → ui/chatflow.py (3️⃣ 에이전트 병렬 분석 실행 & 📂 북마크 폴더명 지정) ──▶ ⑤ data_agent/graph.py (state.py 기반)
    │  (※ 프롬프트 압축: 핵심 열 최대 10개, 샘플 최대 5건, 셀당 20자, 표는 '|' 구분 형식으로 약 55% 축소)

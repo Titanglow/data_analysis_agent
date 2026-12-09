@@ -74,6 +74,7 @@ history_real / history_sample
 - TC 결과 판정: 결과(Result) 컬럼 값으로 PASS·FAIL·미실행·N/A·미기입을 구분 집계
   - 기준 문장 안의 "FAIL" 같은 단어는 FAIL로 세지 않음
   - **N/A는 의도적 기재(불필요·원복 등)로 보고 결함/미기입에서 제외**
+  - **오기 의심:** 공란이 아니어도 `-`·`#` 같은 특수문자만, 또는 `a`·`e` 같은 한 글자만 적힌 칸은 TC 진행이 불가한 이슈(Jira task 대상)로 집계 (Priority `A`·Step `1`처럼 원래 1~2글자 코드를 쓰는 컬럼은 제외). 결과 칸의 O/X는 PASS/FAIL로 인식
   - 미실행(Not Run) 행의 실행결과 칸(Actual Result·Defect ID·Tester·Executed Date) 공란은 미기입과 따로 집계
   - 결과 컬럼이 없는 TC 절차서는 "FAIL 판정 불가"로 명시하고 미기입·항목 분포 위주로 분석
 - RAG 사내 지식 문서(Word/TXT/HWP) 주입 파이프라인
