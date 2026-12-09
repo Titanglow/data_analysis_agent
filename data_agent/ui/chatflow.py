@@ -189,6 +189,29 @@ def _detect_mentioned_columns(query_str: str, df_columns: list) -> list:
     return list(dict.fromkeys(matched_cols))
 
 
+def _qi(col) -> str:
+    """SQL 컬럼명 따옴표 처리 (컬럼명에 " 가 있어도 깨지지 않게)"""
+    return '"' + str(col).replace('"', '""') + '"'
+
+
+def _qs(val) -> str:
+    """SQL 문자열 값 이스케이프 (값에 ' 가 있으면 SQL 오류 -> 조회 실패로 전체 데이터가 보이던 문제)"""
+    return str(val).replace("'", "''")
+
+
+def _sheet_scope_sql(df: pd.DataFrame, col) -> str:
+    """여러 시트 통합 시, 이 컬럼이 원래 있는 시트의 행으로만 제한하는 조건 (없으면 빈 문자열)"""
+    if "시트명" not in df.columns or col in ("시트명", "파일명"):
+        return ""
+    app = column_applicable_mask(df, col)
+    if bool(app.all()):
+        return ""
+    sheets = df.loc[app, "시트명"].astype(str).unique().tolist()
+    if not sheets:
+        return ""
+    return ' AND "시트명" IN (' + ", ".join(f"'{_qs(s)}'" for s in sheets) + ")"
+
+
 def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     if not nl_query or not nl_query.strip():
         return f"SELECT * FROM {table_name};"
@@ -220,7 +243,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
                     break
             sort_col = sort_col or num_cols[0]
         if sort_col:
-            order_clause = f' ORDER BY "{sort_col}" {direction}'
+            order_clause = f" ORDER BY {_qi(sort_col)} {direction}"
 
     rem_cleaned = re.sub(
         r"(전체|조회|해줘|보여줘|찾아줘|출력|데이터|만|에서|중|높은\s*순|많은\s*순|낮은\s*순|적은\s*순|내림차순|오름차순|정렬)",
@@ -235,7 +258,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
         color_kw = "빨강" if ("빨강" in q_without_limit or "빨간" in q_without_limit) else (
             "초록" if "초록" in q_without_limit else ("노랑" if "노랑" in q_without_limit else "강조")
         )
-        or_likes = [f'"{col}" LIKE \'%{color_kw}%\'' for col in df.columns]
+        or_likes = [f"{_qi(col)} LIKE '%{color_kw}%'" for col in df.columns]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(or_likes) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
@@ -245,17 +268,21 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             c for c in df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
         ]
         if any(k in q_without_limit.lower() for k in ["미실행", "not run"]):
-            conds = [f"UPPER(\"{c}\") LIKE '%NOT RUN%' OR \"{c}\" LIKE '%미실행%'" for c in check_cols]
+            conds = [f"UPPER({_qi(c)}) LIKE '%NOT RUN%' OR {_qi(c)} LIKE '%미실행%'" for c in check_cols]
         elif "n/a" in q_without_limit.lower():
-            conds = [f"UPPER(\"{c}\") = 'N/A'" for c in check_cols]
+            conds = [f"UPPER({_qi(c)}) = 'N/A'" for c in check_cols]
         else:
-            conds = [f"\"{c}\" = '-' OR \"{c}\" = '' OR \"{c}\" LIKE '%[빈칸%'" for c in check_cols]
+            # 이전: = '' 만 비교 -> 엑셀 빈 칸은 DB에 NULL로 저장돼 'Procedure 미기입'이 실제 빈칸을 못 찾았음
+            # 여러 시트를 합친 경우 그 컬럼이 없는 시트의 행(NULL)은 제외
+            conds = [f"(({_qi(c)} IS NULL OR TRIM({_qi(c)}) = '' OR {_qi(c)} = '-' OR {_qi(c)} LIKE '%[빈칸%'){_sheet_scope_sql(df, c)})"
+                     for c in check_cols]
         sql = f"SELECT * FROM {table_name} WHERE (" + " OR ".join(conds) + f"){order_clause}"
         return f"{sql} LIMIT {limit_val};" if limit_val else f"{sql};"
 
     is_negation = any(k in q_without_limit for k in ["빼고", "제외", "아닌", "말고"])
     col_matches: dict[str, list[str]] = {}
-    str_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
+    # pandas 3(사용자 PC)은 문자열 열이 object가 아니라 str 타입이라 "object"만 고르면 값 매칭이 통째로 빠짐
+    str_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_datetime64_any_dtype(df[c])]
 
     for col in str_cols:
         matched_vals = []
@@ -263,18 +290,29 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
             val_clean = re.sub(r"\s*\[[^\]]+\]", "", str(val)).strip()
             if not val_clean or val_clean == "-" or len(val_clean) > 45:
                 continue
-            if val_clean.lower() in q_without_limit.lower() or f"{val_clean}{col}".lower() in q_without_limit.lower():
+            if len(val_clean) <= 2:
+                # 'O'·'X'·'P' 같은 짧은 값은 단어로 따로 적었을 때만 (이전: 'Low'의 o 때문에 커버리지 'O' 조건이 붙었음)
+                if re.search(rf"(?<![0-9A-Za-z가-힣]){re.escape(val_clean)}(?![0-9A-Za-z가-힣])", q_without_limit, re.IGNORECASE):
+                    matched_vals.append(val_clean)
+            elif val_clean.lower() in q_without_limit.lower() or f"{val_clean}{col}".lower() in q_without_limit.lower():
                 matched_vals.append(val_clean)
         if matched_vals:
             col_matches[col] = list(dict.fromkeys(matched_vals))
 
-    where_clauses = []
+    # 값 기준으로 묶음: 같은 값이 여러 컬럼에 있으면 컬럼끼리는 OR, 서로 다른 값끼리는 AND
+    # 이전: 컬럼끼리 AND -> 요구사항 시트 '우선순위'와 TC 시트 'Priority'에 모두 있는 'High'를 찾으면 0건
+    val_cols: dict[str, list] = {}
     for col, vals in col_matches.items():
+        for v in vals:
+            val_cols.setdefault(v.lower(), []).append((col, v))
+    where_clauses = []
+    for pairs in val_cols.values():
         if is_negation:
-            and_not = " AND ".join(f"\"{col}\" NOT LIKE '%{v}%'" for v in vals)
+            # 제외 조건: 어느 컬럼에도 그 값이 없어야 함 (빈 칸은 포함되도록 NULL 허용)
+            and_not = " AND ".join(f"({_qi(c)} IS NULL OR {_qi(c)} NOT LIKE '%{_qs(v)}%')" for c, v in pairs)
             where_clauses.append(f"({and_not})")
         else:
-            or_part = " OR ".join(f"\"{col}\" LIKE '%{v}%'" for v in vals)
+            or_part = " OR ".join(f"{_qi(c)} LIKE '%{_qs(v)}%'" for c, v in pairs)
             where_clauses.append(f"({or_part})")
 
     nums = re.findall(r"\d+(?:\.\d+)?", q_without_limit)
@@ -297,7 +335,7 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
                 op = "<"
             elif any(k in q_without_limit for k in ["이하", "이내", "까지", "<="]):
                 op = "<="
-            where_clauses.append(f'"{target_col}" {op} {num_str}')
+            where_clauses.append(f"{_qi(target_col)} {op} {num_str}")
 
     sql = f"SELECT * FROM {table_name}"
     if where_clauses:
@@ -399,7 +437,7 @@ def render_related_links_box(target_df: pd.DataFrame):
                 keywords.extend(vals[:1])
         keywords.append("SW 품질 테스트 자동화")
     else:
-        cat_cols = target_df.select_dtypes(include=["object", "category"]).columns.tolist()
+        cat_cols = target_df.select_dtypes(include=["object", "category", "string"]).columns.tolist()
         if cat_cols:
             vals = [str(v) for v in target_df[cat_cols[0]].astype(str).unique() if str(v) != "-"]
             keywords.extend(vals[:2])

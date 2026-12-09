@@ -226,7 +226,7 @@ def render_smart_charts(
     all_cols = target_df.columns.tolist()
 
     if is_manufacturing_df(target_df) or (num_cols and len(num_cols) >= 2):
-        cat_cols = target_df.select_dtypes(include=["object", "category"]).columns.tolist()
+        cat_cols = target_df.select_dtypes(include=["object", "category", "string"]).columns.tolist()
         line_col = "라인" if "라인" in all_cols else ("생산라인" if "생산라인" in all_cols else (cat_cols[0] if cat_cols else all_cols[0]))
         defect_type_col = next((c for c in ["불량유형", "불량원인", "유형", "분류", "카테고리"] if c in all_cols), None)
         time_col = next((c for c in ["일자", "날짜", "주차", "월"] if c in all_cols), None)

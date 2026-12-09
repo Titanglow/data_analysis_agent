@@ -878,7 +878,9 @@ else:
                 if nl_question.strip():
                     active_filter_text = nl_question.strip()
             except Exception as e:
+                # 이전: 오류를 표시하지 않고 전체 데이터를 보여줘, 조건이 적용된 것처럼 보였음
                 df = raw_df
+                st.warning(f"⚠️ 자동 SQL 실행에 실패해 전체 데이터({len(raw_df):,}건)를 표시합니다. 조건을 바꿔 보세요. (오류: {e})")
 
     with tab_kw:
         c1, c2 = st.columns([3, 1])

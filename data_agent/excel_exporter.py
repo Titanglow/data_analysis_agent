@@ -834,8 +834,10 @@ def _write_stat_tables_and_chart_to_sheet(
         df: pd.DataFrame,
         aux_sheets: dict[str, pd.DataFrame] | None = None,
         sheet_name: str = "2_시트통합요약_및_핵심집계",
+        threshold: float = DEFAULT_DEFECT_THRESHOLD,
 ):
-    tables = build_korean_stat_tables(df, aux_sheets=aux_sheets)
+    # 이전: 기준값을 넘기지 않아 엑셀 집계 시트가 화면과 다른 기본 기준값으로 계산됐음
+    tables = build_korean_stat_tables(df, aux_sheets=aux_sheets, threshold=threshold)
     ws = writer.book.create_sheet(title=sheet_name)
 
     current_row = 1
@@ -912,7 +914,7 @@ def export_analysis_to_excel(
         pd.DataFrame(report_rows).to_excel(writer, index=False, sheet_name="1_AI분석리포트")
         _style_worksheet(writer.sheets["1_AI분석리포트"])
 
-        _write_stat_tables_and_chart_to_sheet(writer, df, aux_sheets=aux_sheets, sheet_name="2_시트통합요약_및_핵심집계")
+        _write_stat_tables_and_chart_to_sheet(writer, df, aux_sheets=aux_sheets, sheet_name="2_시트통합요약_및_핵심집계", threshold=threshold)
 
         df.to_excel(writer, index=False, sheet_name="3_핵심원본데이터")
         _style_worksheet(writer.sheets["3_핵심원본데이터"])
@@ -972,7 +974,7 @@ def export_combined_analysis_to_excel(
             speed_chart.legend = None
             ws_comp.add_chart(speed_chart, "I2")
 
-        _write_stat_tables_and_chart_to_sheet(writer, df, aux_sheets=aux_sheets, sheet_name="2_시트통합요약_및_핵심집계")
+        _write_stat_tables_and_chart_to_sheet(writer, df, aux_sheets=aux_sheets, sheet_name="2_시트통합요약_및_핵심집계", threshold=threshold)
 
         df.to_excel(writer, index=False, sheet_name="3_핵심원본데이터")
         _style_worksheet(writer.sheets["3_핵심원본데이터"])
