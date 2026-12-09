@@ -36,6 +36,10 @@ def _llm_runtime_options() -> dict:
         "local_model": st.session_state.get("local_model_choice") or None,
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask
+from data_agent.tc_quality import (
+    LLM_BATCH_SIZE, build_llm_check_prompt, is_tc_like, llm_check_candidates, parse_llm_check_output,
+)
+from data_agent.llm import is_llm_failure
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
@@ -532,7 +536,8 @@ def _execute_chat_turn(
         "N/A는 의도적 기재(불필요·원복 등)이므로 결함·미기입으로 보지 마십시오. "
         "'오기 의심'('-'·'#'·특수문자만, 또는 한 글자만 쓴 값)은 TC 진행이 불가한 잘못된 기재로 이슈에 포함하되 미기입과 구분해 답하십시오.\n"
         "단, [결과(판정) 컬럼 확인]이 '없음'이면 'FAIL 0건'이 아니라 '결과 칸이 없는 절차서 파일이라 FAIL 판정 불가'라고 먼저 밝히고, "
-        "미기입 현황(컬럼별 건수·해당 ID)과 항목별 분포로 답하십시오.\n\n"
+        "미기입 현황(컬럼별 건수·해당 ID)과 항목별 분포로 답하십시오.\n"
+        "기대결과 누락·중복 TC를 물으면 [TC 품질 점검①②] 표의 건수와 ID로 답하고, 중복은 '의심'으로 표현하십시오.\n\n"
         f"[현재 데이터 메모리 범위]: {scope_desc}\n"
         f"[사내 기준({defect_threshold}%) 판정]: {verdict_now}\n"
         f"[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]\n"
@@ -752,10 +757,11 @@ def render_visualization_fragment(
         defect_threshold: float,
 ):
     st.subheader("2️⃣ 조회된 데이터 다차원 시각화 & 한글 기초통계 집계")
-    v_tab1, v_tab2, v_tab3 = st.tabs([
+    v_tab1, v_tab2, v_tab3, v_tab4 = st.tabs([
         "🎯 핵심 다차원 대시보드 (TOP 순위·시나리오 그룹핑·사내 기준선 자동 연동)",
         "🛠️ 자유 조합 커스텀 차트 (모든 엑셀/CSV/문서 범용)",
         f"📋 한글 기초통계 & 미기입 TC ID 전수 명단 (기준 {defect_threshold}%)",
+        "🧪 TC 내용 품질 점검",
     ])
 
     with v_tab1:
@@ -807,6 +813,81 @@ def render_visualization_fragment(
             st.markdown(f"**■ {t_title}**")
             # PyArrow 에러 방지를 위해 astype(str) 처리
             st.dataframe(style_dataframe_with_colors(t_df.astype(str)), width="stretch", hide_index=True)
+
+    with v_tab4:
+        render_tc_quality_tab(target_df, aux_sheets, defect_threshold)
+
+
+def render_tc_quality_tab(target_df: pd.DataFrame, aux_sheets, defect_threshold: float):
+    """
+    TC 내용 품질 점검 탭.
+    ①② (기대결과 누락·중복)은 코드 규칙이라 자동 표시, ③ (절차-기대결과 불일치)은 LLM이라 버튼으로 실행.
+    """
+    if len(target_df) == 0 or not is_tc_like(target_df):
+        st.info("절차(Procedure/Step) 또는 기대결과(Expected Result / Pass/Fail Criteria) 컬럼이 있는 TC 파일에서만 점검합니다.")
+        return
+    st.caption(
+        "①② 는 코드 규칙으로 점검해 같은 파일이면 항상 같은 결과가 나옵니다. "
+        "짧은 문장이나 '확인한다'·'정상 동작' 같은 표현은 문제로 보지 않습니다."
+    )
+    tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+    for t_title, t_df in tables.items():
+        if "TC 품질 점검" in t_title:
+            st.markdown(f"**■ {t_title}**")
+            st.dataframe(t_df.astype(str), width="stretch", hide_index=True)
+
+    st.markdown("**■ ③ AI 판단: 기대결과가 절차와 맞지 않는 TC (선택 실행)**")
+    st.caption(
+        "절차·기대결과가 모두 적힌 TC를 로컬 Ollama 모델이 12건씩 읽고, 명확히 어긋나는 것만 골라 이유를 답니다. "
+        "AI 판단이므로 실행할 때마다 조금 다를 수 있으니 '검토 후보'로 보세요."
+    )
+    all_cands = llm_check_candidates(target_df, max_rows=100000)
+    if not all_cands:
+        st.info("절차와 기대결과가 별도 컬럼으로 모두 채워진 TC가 없어 AI 점검을 건너뜁니다.")
+        return
+    c1, c2 = st.columns([2, 1])
+    max_rows = c1.number_input(
+        f"점검할 TC 수 (앞에서부터, 대상 {len(all_cands)}건)", min_value=1,
+        max_value=min(len(all_cands), 300), value=min(len(all_cands), 36), step=12, key="tcq_llm_max_rows",
+    )
+    model = st.session_state.get("local_model_choice") or None
+    c2.markdown(f"<br>사용 모델: `{model or '기본 로컬 모델'}`", unsafe_allow_html=True)
+    n_batches = -(-int(max_rows) // LLM_BATCH_SIZE)
+    data_key = (len(target_df), tuple(target_df.columns), hash(tuple(r["id"] for r in all_cands[:300])))
+
+    if st.button(f"🧪 AI 불일치 점검 실행 ({int(max_rows)}건, {n_batches}회 호출)", key="tcq_llm_run", width="stretch"):
+        cands = all_cands[:int(max_rows)]
+        opts = _llm_runtime_options()
+        found, failed = [], 0
+        bar = st.progress(0.0, text="AI 점검 준비 중…")
+        for bi in range(n_batches):
+            batch = cands[bi * LLM_BATCH_SIZE:(bi + 1) * LLM_BATCH_SIZE]
+            bar.progress(bi / n_batches, text=f"AI 점검 중… {bi * LLM_BATCH_SIZE}/{len(cands)}건")
+            text, _ = call_llm(build_llm_check_prompt(batch), mode="local_ollama",
+                               api_keys=opts["api_keys"], local_model=opts["local_model"])
+            if is_llm_failure(text):
+                failed += 1
+                continue
+            found += parse_llm_check_output(text, [r["id"] for r in batch])
+        bar.progress(1.0, text="AI 점검 완료")
+        st.session_state["tcq_llm_result"] = {
+            "key": data_key, "rows": found, "checked": len(cands), "failed_batches": failed,
+            "model": model or "기본 로컬 모델", "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+
+    res = st.session_state.get("tcq_llm_result")
+    if res and res.get("key") == data_key:
+        msg = f"{res['at']} · `{res['model']}` · {res['checked']}건 점검 → 불일치 의심 {len(res['rows'])}건"
+        if res["failed_batches"]:
+            msg += f" (⚠️ AI 호출 실패 {res['failed_batches']}회: 해당 묶음은 점검되지 않음)"
+        st.markdown(msg)
+        if res["rows"]:
+            r_df = pd.DataFrame(res["rows"])
+            st.dataframe(r_df, width="stretch", hide_index=True)
+            st.download_button(
+                "📥 AI 불일치 점검 결과 (CSV)", data=r_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name="TC_AI_불일치점검.csv", mime="text/csv", key="tcq_llm_dl",
+            )
 
 
 def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):

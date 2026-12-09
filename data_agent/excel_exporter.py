@@ -546,7 +546,41 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
         if stat_rows:
             tables[f"{len(tables) + 1}. 수치 항목별 기초 통계 요약"] = pd.DataFrame(stat_rows)
 
+    tables.update(_tc_quality_tables(df, start_no=len(tables) + 1))
     return tables
+
+
+TC_QUALITY_TABLE_MAX_ROWS = 30  # 화면·엑셀·프롬프트 길이 보호용 (전체 건수는 제목에 표시)
+
+
+def _tc_quality_tables(df: pd.DataFrame, start_no: int) -> dict[str, pd.DataFrame]:
+    """TC 내용 품질 점검(규칙·중복). 절차/기대결과 컬럼이 있는 TC 파일에만 붙임 (제조 데이터 등은 제외)"""
+    from data_agent.tc_quality import find_duplicate_tcs, find_steps_without_expected, is_tc_like  # 순환 import 방지
+
+    out = {}
+    if is_manufacturing_df(df) or not is_tc_like(df):
+        return out
+    try:
+        miss = find_steps_without_expected(df)
+        n = len(miss)
+        title = f"{start_no}. TC 품질 점검① 절차는 있는데 기대결과가 비었거나 오기인 TC ({n}건)"
+        if n == 0:
+            msg = "해당 없음 (0건)" if _has_separate_expected(df) else "절차·기대결과 별도 컬럼 없음 (통합 양식) → 점검 생략"
+            out[title] = pd.DataFrame([{"결과": msg}])
+        else:
+            out[title] = miss.head(TC_QUALITY_TABLE_MAX_ROWS)
+        dup, method = find_duplicate_tcs(df)
+        n_dup = len(dup)
+        title2 = f"{start_no + 1}. TC 품질 점검② 중복 의심 TC ({n_dup}묶음, 방식: {method})"
+        out[title2] = dup.head(TC_QUALITY_TABLE_MAX_ROWS) if n_dup else pd.DataFrame([{"결과": "중복 의심 없음 (0건)"}])
+    except Exception as e:  # 품질 점검 실패가 기본 집계를 막지 않도록
+        out[f"{start_no}. TC 품질 점검"] = pd.DataFrame([{"결과": f"점검 중 오류로 생략: {e}"}])
+    return out
+
+
+def _has_separate_expected(df: pd.DataFrame) -> bool:
+    from data_agent.tc_quality import _pair_step_expected
+    return bool(_pair_step_expected(df))
 
 
 def _format_section_text_for_excel(text: str) -> str:

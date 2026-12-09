@@ -77,6 +77,10 @@ history_real / history_sample
   - **오기 의심:** 공란이 아니어도 `-`·`#` 같은 특수문자만, 또는 `a`·`e` 같은 한 글자만 적힌 칸은 TC 진행이 불가한 이슈(Jira task 대상)로 집계 (Priority `A`·Step `1`처럼 원래 1~2글자 코드를 쓰는 컬럼은 제외). 결과 칸의 O/X는 PASS/FAIL로 인식
   - 미실행(Not Run) 행의 실행결과 칸(Actual Result·Defect ID·Tester·Executed Date) 공란은 미기입과 따로 집계
   - 결과 컬럼이 없는 TC 절차서는 "FAIL 판정 불가"로 명시하고 미기입·항목 분포 위주로 분석
+- **TC 내용 품질 점검** (2번 화면 '🧪 TC 내용 품질 점검' 탭, 엑셀 핵심집계 시트·리포트에도 반영)
+  - ① 절차는 있는데 기대결과(Expected Result / Pass/Fail Criteria) 칸이 비었거나 오기인 TC (별도 컬럼일 때만)
+  - ② 중복 의심 TC: 내용 완전 동일 / 사전조건·입력·절차·기대결과 동일(제목만 다름) / bge-m3 의미 유사도로 표현만 바꾼 중복
+  - ③ (버튼 실행) 로컬 LLM이 절차와 기대결과가 명확히 어긋나는 TC만 골라 이유 표시 → CSV 다운로드
 - RAG 사내 지식 문서(Word/TXT/HWP) 주입 파이프라인
 - 멀티 LLM(로컬 Ollama 기본 + 선택적 Groq, Gemini) 병렬 분석 비교
 - 대화형 후속 질문 채팅방 (팝업 모드 및 대화 기록 내보내기 지원)

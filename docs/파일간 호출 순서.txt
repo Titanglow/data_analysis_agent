@@ -24,6 +24,7 @@
    │  │                                 (기준 문장 속 'FAIL' 단어는 집계 안 함, 결과 컬럼 없으면 'FAIL 판정 불가')
    │  ├─ suspect_value_mask()        : [12/9] '-'·'#' 등 특수문자만, 또는 한 글자만 쓴 칸 = 오기 의심 (코드형·숫자 컬럼 제외)
    │  ├─ build_korean_stat_tables()  : 결과 상태 집계표 + 컬럼별 작성현황(미기입 / 오기 의심 / 미실행으로 인한 공란 / N/A 기재 분리)
+   │  ├─ tc_quality.py               : [12/9] TC 품질 점검① 기대결과 누락 ② 중복 의심(bge-m3) → 집계표에 포함, ③ LLM 불일치 점검(2번 화면 탭 버튼)
    │  └─ evaluate_threshold_verdict(): 사내 기준(%) 초과 판정 (미기입+오기 의심+미실행+FAIL, N/A 제외, 미실행 행의 실행결과 칸 공란 제외)
    ▼
 ④ app.py → ui/chatflow.py (3️⃣ 에이전트 병렬 분석 실행 & 📂 북마크 폴더명 지정) ──▶ ⑤ data_agent/graph.py (state.py 기반)

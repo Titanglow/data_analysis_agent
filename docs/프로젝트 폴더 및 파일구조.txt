@@ -23,7 +23,8 @@
  │   ├── graph.py                # LangGraph 워크플로우 정의 (analyzer → reporter)
  │   ├── state.py                # 에이전트 상태(State) 정의 (llm_error 포함. API 키는 State가 아닌 config로 전달)
  │   ├── llm.py                  # LLM 라우터 (Ollama 기본·컨텍스트 자동 확장 / Groq·Gemini 선택, timeout·재시도, 실패 표식)
- │   ├── excel_exporter.py       # 집계·판정 및 보고서 (결과 상태 집계, 컬럼 작성현황, 기준 판정, 마스터 엑셀/워드, 프롬프트용 표 압축)
+ │   ├── tc_quality.py           # TC 내용 품질 점검 (기대결과 누락, 중복 의심 TC - bge-m3, LLM 절차-기대결과 불일치)
+│   ├── excel_exporter.py       # 집계·판정 및 보고서 (결과 상태 집계, 컬럼 작성현황, 기준 판정, 마스터 엑셀/워드, 프롬프트용 표 압축)
  │   ├── nodes/                  # 랭그래프 노드 모듈
  │   │   ├── analyzer_node.py    # 데이터 분석 노드 (통계·키워드 스캔, LLM 호출 없음)
  │   │   └── reporter_node.py    # 보고서 작성 노드 (기준값 해석 규칙 포함 프롬프트 → LLM 1회)
