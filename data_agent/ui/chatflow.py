@@ -37,7 +37,8 @@ def _llm_runtime_options() -> dict:
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask
 from data_agent.tc_quality import (
-    LLM_BATCH_SIZE, build_llm_check_prompt, is_tc_like, llm_check_candidates, parse_llm_check_output,
+    LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
+    parse_llm_check_output, parse_llm_verify_output,
 )
 from data_agent.llm import is_llm_failure
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
@@ -838,8 +839,8 @@ def render_tc_quality_tab(target_df: pd.DataFrame, aux_sheets, defect_threshold:
 
     st.markdown("**■ ③ AI 판단: 기대결과가 절차와 맞지 않는 TC (선택 실행)**")
     st.caption(
-        "절차·기대결과가 모두 적힌 TC를 로컬 Ollama 모델이 12건씩 읽고, 명확히 어긋나는 것만 골라 이유를 답니다. "
-        "AI 판단이므로 실행할 때마다 조금 다를 수 있으니 '검토 후보'로 보세요."
+        "절차·기대결과가 모두 적힌 TC를 로컬 Ollama 모델이 12건씩 읽고(1차), 불일치로 잡힌 TC만 한 건씩 다시 확인(2차)해 "
+        "두 번 모두 불일치인 것만 보여 줍니다. AI 판단이므로 '검토 후보'로 보세요."
     )
     all_cands = llm_check_candidates(target_df, max_rows=100000)
     if not all_cands:
@@ -869,15 +870,35 @@ def render_tc_quality_tab(target_df: pd.DataFrame, aux_sheets, defect_threshold:
                 failed += 1
                 continue
             found += parse_llm_check_output(text, [r["id"] for r in batch])
+        # 2차 확인: 1차 불일치 TC를 한 건씩 원문으로 다시 판단 -> 두 번 모두 불일치인 것만 남김 (소형 모델 오탐 감소)
+        by_id = {r["id"]: r for r in cands}
+        confirmed, dropped = [], 0
+        for k, item in enumerate(found):
+            bar.progress(0.9 + 0.1 * k / max(len(found), 1), text=f"2차 확인 중… {k + 1}/{len(found)}건")
+            v_text, _ = call_llm(build_llm_verify_prompt(by_id[item["TC ID"]], item["AI 판단 이유"]), mode="local_ollama",
+                                 api_keys=opts["api_keys"], local_model=opts["local_model"])
+            if is_llm_failure(v_text):
+                item["AI 판단 이유"] += " (2차 확인 실패)"
+                confirmed.append(item)
+                continue
+            ok, why = parse_llm_verify_output(v_text)
+            if ok:
+                item["2차 확인 근거"] = why
+                confirmed.append(item)
+            else:
+                dropped += 1
+        found = confirmed
         bar.progress(1.0, text="AI 점검 완료")
         st.session_state["tcq_llm_result"] = {
-            "key": data_key, "rows": found, "checked": len(cands), "failed_batches": failed,
+            "key": data_key, "rows": found, "checked": len(cands), "failed_batches": failed, "dropped": dropped,
             "model": model or "기본 로컬 모델", "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
 
     res = st.session_state.get("tcq_llm_result")
     if res and res.get("key") == data_key:
         msg = f"{res['at']} · `{res['model']}` · {res['checked']}건 점검 → 불일치 의심 {len(res['rows'])}건"
+        if res.get("dropped"):
+            msg += f" (1차에서 잡혔다가 2차 확인에서 적합으로 바뀐 {res['dropped']}건 제외)"
         if res["failed_batches"]:
             msg += f" (⚠️ AI 호출 실패 {res['failed_batches']}회: 해당 묶음은 점검되지 않음)"
         st.markdown(msg)

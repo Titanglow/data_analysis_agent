@@ -109,6 +109,12 @@ def style_dataframe_with_colors(df: pd.DataFrame):
             return "background-color: #DBEAFE; color: #1E40AF; font-weight: bold;"
         return ""
 
+    # 숫자와 글자가 섞인 컬럼(예: 보조 시트 'Unnamed: 1')은 Arrow 변환 경고(ArrowTypeError)가 나므로 글자로 통일
+    obj_cols = [c for c in df.columns if df[c].dtype == object]
+    if obj_cols:
+        df = df.copy()
+        for c in obj_cols:
+            df[c] = df[c].map(lambda v: "" if v is None or (isinstance(v, float) and v != v) else str(v))
     if len(df) <= 300:
         return df.style.map(_highlight_cell)
     return df

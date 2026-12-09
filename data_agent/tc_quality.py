@@ -256,16 +256,23 @@ def is_tc_like(df: pd.DataFrame) -> bool:
 LLM_BATCH_SIZE = 12
 
 
+_RULE_ECHO_PATTERNS = ("관련이 없는 기능·화면·값을 말하는 경우", "모순되는 경우만 해당", "불일치일 때만", "이유 한 문장")
+
+
 def build_llm_check_prompt(batch: list[dict]) -> str:
-    lines = "\n".join(f"{r['id']} || 절차: {_short(r['step'], 400)} || 기대결과: {_short(r['expected'], 300)}" for r in batch)
+    lines = "\n".join(
+        f"{r['id']} || 제목: {_short(r.get('title', ''), 80)} || 절차: {_short(r['step'], 400)} || 기대결과: {_short(r['expected'], 300)}"
+        for r in batch
+    )
     return (
         "당신은 소프트웨어 테스트 케이스(TC) 검토자입니다. 아래 각 TC의 '절차'와 '기대결과'가 서로 맞는지만 판단하십시오.\n"
         "[판단 기준]\n"
-        "- 불일치: 기대결과가 절차에서 하는 동작과 관계없는 기능·화면·값을 말하는 경우, 또는 절차와 모순되는 경우만 해당합니다.\n"
-        "- 문제 아님: 문장이 짧거나, '확인한다'·'정상 동작한다'처럼 간단히 쓴 것은 작성 의도일 수 있으므로 '적합'으로 보십시오.\n"
-        "- 확신이 없으면 '적합'으로 판단하십시오.\n"
+        "- 불일치: 기대결과가 절차에서 하지 않은 다른 기능·화면을 말하거나, 절차의 동작과 정면으로 모순될 때만 해당합니다.\n"
+        "- 적합: 문장이 짧거나 '확인한다'·'정상 동작한다'처럼 간단히 쓴 경우, "
+        "그리고 오류·실패·미적용·삭제처럼 예외 상황을 검증하는 TC(예: 잘못된 값 입력 → 오류 메시지 표시)는 절차와 이어지면 적합입니다.\n"
+        "- 확신이 없으면 반드시 '적합'으로 판단하십시오.\n"
         "[출력 형식] TC마다 한 줄, 다른 말은 쓰지 마십시오.\n"
-        "TC ID | 적합 또는 불일치 | 불일치일 때만 이유 한 문장(한국어)\n\n"
+        "TC ID | 적합 또는 불일치 | (불일치일 때만) 절차의 어떤 동작과 기대결과의 어떤 문구가 왜 안 맞는지 실제 문구를 인용한 한 문장\n\n"
         f"[TC 목록]\n{lines}\n"
     )
 
@@ -281,9 +288,37 @@ def parse_llm_check_output(text: str, valid_ids: list[str]) -> list[dict]:
         if tid not in id_set:
             continue
         verdict = parts[1].replace(" ", "")
-        if "불일치" in verdict:
-            out.append({"TC ID": tid, "판정": "절차-기대결과 불일치", "AI 판단 이유": parts[2] if len(parts) > 2 else ""})
+        reason = parts[2].strip() if len(parts) > 2 else ""
+        if "불일치" not in verdict:
+            continue
+        # 판단 기준 문장을 그대로 베낀 '이유'는 근거 없는 판정(소형 모델의 흔한 오답) -> 제외
+        if len(reason) < 8 or any(k in reason for k in _RULE_ECHO_PATTERNS):
+            continue
+        out.append({"TC ID": tid, "판정": "절차-기대결과 불일치", "AI 판단 이유": reason})
     return out
+
+
+def build_llm_verify_prompt(row: dict, first_reason: str) -> str:
+    """1차에서 불일치로 잡힌 TC를 한 건씩 다시 확인 (오탐 줄이기)"""
+    return (
+        "다음 소프트웨어 테스트 케이스(TC) 한 건을 검토하십시오.\n"
+        f"- 제목: {_short(row.get('title', ''), 120)}\n"
+        f"- 절차: {_short(row['step'], 800)}\n"
+        f"- 기대결과: {_short(row['expected'], 600)}\n"
+        f"- 1차 검토 의견: {first_reason}\n\n"
+        "질문: 기대결과가 절차와 명확히 맞지 않습니까? 예외·오류 상황을 검증하는 TC이거나, 간단히 쓴 것뿐이라면 '적합'입니다. "
+        "1차 의견이 틀렸을 수 있으니 절차와 기대결과 원문만 보고 판단하십시오.\n"
+        "[출력 형식] 첫 줄에 '불일치' 또는 '적합' 한 단어만, 둘째 줄에 근거 한 문장(한국어)."
+    )
+
+
+def parse_llm_verify_output(text: str) -> tuple[bool, str]:
+    lines = [l.strip(" *`>#-") for l in str(text).splitlines() if l.strip() and not l.strip().startswith(("*(", ">"))]
+    if not lines:
+        return False, ""
+    head = lines[0].replace(" ", "")
+    is_mismatch = head.startswith("불일치")
+    return is_mismatch, (lines[1] if len(lines) > 1 else "")
 
 
 def llm_check_candidates(df: pd.DataFrame, max_rows: int = 50) -> list[dict]:
@@ -295,5 +330,9 @@ def llm_check_candidates(df: pd.DataFrame, max_rows: int = 50) -> list[dict]:
     ids = _ids(df)
     ok = (~_blank_mask(df[s_col]) & ~suspect_value_mask(df[s_col]) &
           ~_blank_mask(df[e_col]) & ~suspect_value_mask(df[e_col]))
-    rows = [{"id": ids[i], "step": str(df.at[i, s_col]), "expected": str(df.at[i, e_col])} for i in df.index[ok]]
+    title_col = next((c for c in df.columns if _col_has(c, ("title", "제목"))), None)
+    rows = [{
+        "id": ids[i], "step": str(df.at[i, s_col]), "expected": str(df.at[i, e_col]),
+        "title": str(df.at[i, title_col]) if title_col is not None else "",
+    } for i in df.index[ok]]
     return rows[:max_rows]
