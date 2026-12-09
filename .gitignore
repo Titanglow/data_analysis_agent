@@ -25,3 +25,6 @@ internal_analysis.db
 # 6. 임시 및 백업 폴더
 temp/
 backup/
+
+# 7. 발표·가이드 PPT는 로컬에만 보관 (GitHub 제외)
+*.pptx
