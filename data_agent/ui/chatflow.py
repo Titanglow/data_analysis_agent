@@ -309,6 +309,32 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     return sql
 
 
+def _stat_tables_cached(target_df: pd.DataFrame, aux_sheets, defect_threshold: float) -> dict:
+    """
+    같은 데이터·기준값이면 세션에서 집계표를 재사용.
+    이전: 화면이 다시 그려질 때마다(분석 실행 후 등) 집계표를 4~5번 새로 계산(시나리오 그룹핑·TC 품질 점검 포함)해서
+          아래쪽 3번 섹션이 늦게 나타났음.
+    """
+    try:
+        key = (
+            int(pd.util.hash_pandas_object(target_df.astype(str), index=True).sum()),
+            tuple(map(str, target_df.columns)),
+            tuple(sorted(map(str, (aux_sheets or {}).keys()))),
+            float(defect_threshold),
+        )
+    except Exception:
+        return build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+    cache = st.session_state.setdefault("_stat_tables_cache", {})
+    if key not in cache:
+        tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+        if any("연결 안 됨" in k for k in tables):
+            return tables  # bge-m3 일시 실패 결과는 저장하지 않음 (다음 화면에서 다시 시도)
+        while len(cache) >= 4:
+            cache.pop(next(iter(cache)))
+        cache[key] = tables
+    return dict(cache[key])
+
+
 def generate_smart_assistant_question(
         target_df: pd.DataFrame,
         raw_df: pd.DataFrame,
@@ -583,7 +609,7 @@ def render_chat_messenger_ui(
 ):
     stat_summary_str = "\n\n".join(
         f"■ {k}\n{table_to_prompt_text(v)}"
-        for k, v in build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold).items()
+        for k, v in _stat_tables_cached(target_df, aux_sheets, defect_threshold).items()
     )
     verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
     has_prev_rep = bool(st.session_state.get("saved_results"))
@@ -812,7 +838,7 @@ def render_visualization_fragment(
             st.plotly_chart(fig_custom, width="stretch", key="frag_custom_chart")
 
     with v_tab3:
-        korean_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+        korean_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
         for t_title, t_df in korean_tables.items():
             st.markdown(f"**■ {t_title}**")
             # PyArrow 에러 방지를 위해 astype(str) 처리
@@ -834,7 +860,7 @@ def render_tc_quality_tab(target_df: pd.DataFrame, aux_sheets, defect_threshold:
         "①② 는 코드 규칙으로 점검해 같은 파일이면 항상 같은 결과가 나옵니다. "
         "짧은 문장이나 '확인한다'·'정상 동작' 같은 표현은 문제로 보지 않습니다."
     )
-    tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+    tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
     for t_title, t_df in tables.items():
         if "TC 품질 점검" in t_title:
             st.markdown(f"**■ {t_title}**")
@@ -1031,7 +1057,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             )
 
             agent_app = build_agent_graph()
-            _stat_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+            _stat_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
             stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _stat_tables.items())
             facts_now = key_issue_facts(_stat_tables)
             try:  # 리포트 1·2번 섹션은 코드가 작성 (실패해도 기존 방식으로 진행)
@@ -1506,7 +1532,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
             "**③ 회차별로 표현이나 제안이 달라진 차이점**을 정밀 분석하고 **파트회의 공유용 워드(`.docx`)**로 추출합니다."
         )
         verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
-        _bench_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
+        _bench_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
         stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _bench_tables.items())
         facts_bench = key_issue_facts(_bench_tables)
         try:
