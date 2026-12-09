@@ -68,7 +68,8 @@ def _fmt_top(rows: list[dict], key: str, threshold: float, top_n: int = 5) -> st
     items = []
     for r in hit[:top_n]:
         rate = r[key] / r["base"] * 100 if r["base"] else 0.0
-        flag = f", 🚨 기준 {threshold}% 초과" if rate > threshold else ""
+        # 기준 이내도 명시: llama3.1이 표시 없는 27.0%·6.3%까지 '기준 50% 초과'로 쓰던 문제 (12/9 서버 실측)
+        flag = f", 🚨 기준 {threshold}% 초과" if rate > threshold else ", 기준 이내"
         items.append(f"{r['col']} {r[key]}건 ({rate:.1f}%{flag})")
     more = f" 외 {len(hit) - top_n}개 컬럼" if len(hit) > top_n else ""
     return ", ".join(items) + more
