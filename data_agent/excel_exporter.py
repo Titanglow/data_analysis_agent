@@ -226,12 +226,14 @@ def text_series(s: pd.Series) -> pd.Series:
 
 
 # ---------------- 결과(판정) 컬럼 상태 분류 ----------------
+_SYMBOL_ONLY_RE = re.compile(r"[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ]+")
 # 이전: 모든 컬럼에서 'FAIL' 부분문자열을 찾음 -> 'Pass/Fail Criteria' 컬럼의 기준 문장("FAIL: ...")이
 #       전부 FAIL로 집계되어, FAIL이 하나도 없는 파일도 'FAIL 17건' 등으로 판정/조회됨.
 # 수정: 이름이 결과·상태·판정을 뜻하는 컬럼(기준·기대결과·절차 컬럼 제외)만 보고, 값 자체를 상태로 분류.
 _RESULT_COL_INCLUDE = ("result", "status", "execution", "verdict", "결과", "판정", "상태", "실행")
 _RESULT_COL_EXCLUDE = ("criteria", "expected", "기대", "기준", "procedure", "절차", "precondition", "description", "설명", "step")
-RESULT_STATUS_ORDER = ["PASS", "FAIL", "미실행(Not Run)", "N/A", "Blocked/보류", "미기입(빈칸)", "기타(서술형 등)"]
+RESULT_STATUS_ORDER = ["PASS", "FAIL", "미실행(Not Run)", "N/A", "Blocked/보류", "미기입(빈칸)", "오기 의심(-·특수문자·한 글자)", "기타(서술형 등)"]
+SUSPECT_STATUS = "오기 의심(-·특수문자·한 글자)"
 
 
 def find_result_columns(df: pd.DataFrame) -> list:
@@ -245,21 +247,26 @@ def find_result_columns(df: pd.DataFrame) -> list:
 
 def classify_result_value(v) -> str:
     s = "" if v is None else str(v).strip()
-    if s.lower() in ("", "nan", "none", "<na>", "nat", "-", "(빈칸)") or s.startswith("[빈칸"):
+    if s.lower() in ("", "nan", "none", "<na>", "nat", "(빈칸)") or s.startswith("[빈칸"):
         return "미기입(빈칸)"
     u = re.sub(r"\s*\[[^\]]+\]", "", s).strip().upper()  # [🎨빨강강조] 같은 태그 제거
     if not u:
         return "미기입(빈칸)"
+    # '-'·'.'·'?' 등 특수문자만 쓴 값은 빈칸이 아니라 오기(잘못 적음) 의심 -> 별도 이슈 (사용자 기준)
+    if _SYMBOL_ONLY_RE.fullmatch(u):
+        return SUSPECT_STATUS
     if u in ("N/A", "NA", "해당없음", "해당 없음"):
         return "N/A"
     if re.fullmatch(r"(NOT\s*RUN|NOT\s*TESTED|NOT\s*EXECUTED|NT|미실행|미수행)", u):
         return "미실행(Not Run)"
-    if re.fullmatch(r"(FAIL(ED)?|NG|F|불합격|실패)", u) or re.match(r"FAIL(ED)?\b", u):
+    if re.fullmatch(r"(FAIL(ED)?|NG|F|X|불합격|실패)", u) or re.match(r"FAIL(ED)?\b", u):
         return "FAIL"
-    if re.fullmatch(r"(PASS(ED)?|OK|P|합격|성공)", u) or re.match(r"PASS(ED)?\b", u):
+    if re.fullmatch(r"(PASS(ED)?|OK|P|O|합격|성공)", u) or re.match(r"PASS(ED)?\b", u):
         return "PASS"
     if re.fullmatch(r"(BLOCK(ED)?|보류|차단)", u):
         return "Blocked/보류"
+    if len(u) == 1 and not u.isdigit():
+        return SUSPECT_STATUS  # 결과 칸에 P/F/O/X가 아닌 한 글자(a, ㅁ 등)
     return "기타(서술형 등)"
 
 
@@ -267,7 +274,27 @@ def classify_result_value(v) -> str:
 _EXEC_FIELD_KEYS = ("actual", "defect", "tester", "executed", "execution date", "run date", "bug id",
                     "실제", "결함", "수행자", "테스터", "실행자", "실행일", "수행일")
 # N/A는 '불필요·해당없음·원복' 등을 의도적으로 기재한 값이므로 미기입(결함)으로 세지 않음 (사용자 기준)
-_BLANK_TOKENS = ["-", "", "NAN", "NONE", "<NA>", "(빈칸)"]
+# '-'는 빈칸이 아니라 '오기 의심'으로 따로 집계 (suspect_value_mask)
+_BLANK_TOKENS = ["", "NAN", "NONE", "<NA>", "(빈칸)"]
+_NOT_SUSPECT_TOKENS = {"", "NAN", "NONE", "<NA>", "NAT", "(빈칸)", "N/A", "NA"}
+
+
+def suspect_value_mask(s: pd.Series) -> pd.Series:
+    """
+    오기(잘못 적음) 의심 값: 내용이 아닌데 칸을 채운 경우 -> 미기입과 구분해 이슈로 집계 (사용자 기준 2026-12-09)
+      1) '-', '.', '?', '/', '**' 처럼 특수문자만 쓴 값
+      2) 서술형 컬럼(다른 값들의 중앙 길이 5자 이상)에 한 글자만 쓴 값 (예: 'a', 'ㅁ')
+         숫자 한 글자, Priority 'A'·커버리지 'O'처럼 원래 짧은 값을 쓰는 컬럼은 제외
+    """
+    t = text_series(s).str.strip()
+    t = t.str.replace(r"\s*\[[^\]]+\]", "", regex=True).str.strip()  # [🎨빨강강조] 태그 제거
+    up = t.str.upper()
+    filled = ~up.isin(_NOT_SUSPECT_TOKENS) & ~t.str.startswith("[빈칸")
+    symbol_only = filled & t.str.fullmatch(_SYMBOL_ONLY_RE.pattern).fillna(False)
+    single = filled & ~symbol_only & t.str.len().eq(1) & ~t.str.isdigit()
+    normal = t[filled & ~symbol_only & ~single]
+    textish = len(normal) > 0 and float(normal.str.len().median()) >= 5
+    return (symbol_only | (single & textish)).astype(bool)
 
 
 def find_exec_field_columns(df: pd.DataFrame) -> list:
@@ -280,6 +307,31 @@ def notrun_row_mask(df: pd.DataFrame) -> pd.Series:
     for c in find_result_columns(df):
         mask |= df[c].map(classify_result_value).eq("미실행(Not Run)")
     return mask
+
+
+_DEFECT_ID_KEYS = ("defect", "bug", "결함", "이슈 id", "issue id")
+
+
+def find_defect_id_columns(df: pd.DataFrame) -> list:
+    return [c for c in df.columns if any(k in str(c).lower() for k in _DEFECT_ID_KEYS)]
+
+
+def no_defect_row_mask(df: pd.DataFrame) -> pd.Series:
+    """결과가 PASS·N/A인 행: 결함이 없으니 Defect ID 칸이 비었거나 '-'여도 정상"""
+    mask = pd.Series(False, index=df.index)
+    for c in find_result_columns(df):
+        mask |= df[c].map(classify_result_value).isin(["PASS", "N/A"])
+    return mask
+
+
+def exempt_mask_for_column(df: pd.DataFrame, col, notrun_mask: pd.Series, exec_cols: set, defect_cols: set, no_defect_mask: pd.Series) -> pd.Series:
+    """이 컬럼에서 비어 있거나 '-'여도 결함이 아닌 행 (미실행 행의 실행결과 칸, PASS·N/A 행의 Defect ID 칸)"""
+    m = pd.Series(False, index=df.index)
+    if col in exec_cols:
+        m |= notrun_mask
+    if col in defect_cols:
+        m |= no_defect_mask
+    return m
 
 
 def _blank_mask(s: pd.Series) -> pd.Series:
@@ -327,6 +379,8 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
     issue_msgs = []
     notrun_mask = notrun_row_mask(df)
     exec_cols = set(find_exec_field_columns(df))
+    defect_cols = set(find_defect_id_columns(df))
+    no_defect_mask = no_defect_row_mask(df)
     excluded_by_notrun = 0
     for col in cols:
         if str(col).lower() in ("_polarion", "id", "tc id", "번호", "시트명", "파일명"):
@@ -334,11 +388,14 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
 
         s_col = text_series(df[col]).str.strip().str.upper()
         blank = _blank_mask(df[col])
-        if col in exec_cols:
-            # 미실행 행의 실행결과 칸(Actual Result·Defect ID·Tester 등) 공란은 미기입 결함이 아님 -> 제외
-            excluded_by_notrun += int((blank & notrun_mask).sum())
-            blank = blank & ~notrun_mask
+        suspect = suspect_value_mask(df[col]) if col not in result_cols else df[col].map(classify_result_value).eq(SUSPECT_STATUS)
+        # 미실행 행의 실행결과 칸(Actual Result·Tester 등), PASS·N/A 행의 Defect ID 칸은 비어 있거나 '-'여도 정상 -> 제외
+        exempt = exempt_mask_for_column(df, col, notrun_mask, exec_cols, defect_cols, no_defect_mask)
+        excluded_by_notrun += int(((blank | suspect) & exempt).sum())
+        blank = blank & ~exempt
+        suspect = suspect & ~exempt
         empty_count = int(blank.sum())
+        suspect_count = int(suspect.sum())
         red_count = s_col.str.contains("빨강").sum()  # 셀 배경색 강조 태그
         if col in result_cols:
             cls = df[col].map(classify_result_value)
@@ -349,21 +406,22 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
             notrun_count = 0
             fail_count = 0
 
-        total_defect = empty_count + notrun_count + fail_count + red_count
+        total_defect = empty_count + suspect_count + notrun_count + fail_count + red_count
         defect_rate = (total_defect / len(df) * 100) if len(df) > 0 else 0.0
 
         if defect_rate > threshold:
             types = []
             if empty_count > 0: types.append(f"미기입 {empty_count}건")
+            if suspect_count > 0: types.append(f"오기 의심 {suspect_count}건")
             if notrun_count > 0: types.append(f"미실행 {notrun_count}건")
             if fail_count > 0: types.append(f"FAIL {fail_count}건")
             if red_count > 0: types.append(f"빨강강조 {red_count}건")
             issue_msgs.append(f"[{col}] {'/'.join(types)}({defect_rate:.1f}%)")
 
-    note = f" (미실행 행의 실행결과 칸 공란 {excluded_by_notrun}칸은 미기입에서 제외)" if excluded_by_notrun else ""
+    note = f" (미실행 행의 실행결과 칸, PASS·N/A 행의 Defect ID 칸 공란·'-' {excluded_by_notrun}칸은 정상으로 보고 제외)" if excluded_by_notrun else ""
     if issue_msgs:
         return f"🚨 [확인 필요 — 사내 기준({threshold}%) 초과] 기준 초과 항목 감지: " + ", ".join(issue_msgs[:4]) + note
-    return f"✅ [이상 없음 — 모든 항목 사내 기준({threshold}%) 충족] 미기입 및 주의 항목이 허용 범위 내에 있습니다." + note
+    return f"✅ [이상 없음 — 모든 항목 사내 기준({threshold}%) 충족] 미기입·오기 의심 및 주의 항목이 허용 범위 내에 있습니다." + note
 
 
 def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFrame] | None = None, threshold: float = DEFAULT_DEFECT_THRESHOLD) -> dict[str, pd.DataFrame]:
@@ -397,18 +455,28 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
     col_status_rows = []
     notrun_mask = notrun_row_mask(df)
     exec_cols = set(find_exec_field_columns(df))
+    result_status_cols = set(find_result_columns(df))
+    defect_cols = set(find_defect_id_columns(df))
+    no_defect_mask = no_defect_row_mask(df)
     for col in all_cols:
         series_str = text_series(df[col]).str.strip()
-        blank = series_str.isin(["-", "", "None", "nan"])  # N/A는 의도적 기재 -> 미기재 아님
+        blank = series_str.isin(["", "None", "nan", "<NA>", "(빈칸)"]) | series_str.str.startswith("[빈칸")  # N/A는 의도적 기재 -> 미기재 아님
+        suspect = suspect_value_mask(df[col])
+        if col in result_status_cols:
+            suspect = df[col].map(classify_result_value).eq(SUSPECT_STATUS)
         na_cnt = int(series_str.str.upper().isin(["N/A", "NA"]).sum())
-        notrun_blank_cnt = int((blank & notrun_mask).sum()) if col in exec_cols else 0
-        empty_cnt = int(blank.sum()) - notrun_blank_cnt
-        filled_cnt = total_cnt - empty_cnt - notrun_blank_cnt
-        need_cnt = total_cnt - notrun_blank_cnt  # 채워져 있어야 하는 행 수(미실행으로 비어 있는 행 제외)
-        fill_rate_str = f"{(filled_cnt / need_cnt * 100):.1f}%" if need_cnt > 0 else "해당없음(전부 미실행)"
+        exempt = exempt_mask_for_column(df, col, notrun_mask, exec_cols, defect_cols, no_defect_mask)
+        notrun_blank_cnt = int(((blank | suspect) & exempt).sum())
+        blank = blank & ~exempt
+        suspect = suspect & ~exempt
+        empty_cnt = int(blank.sum())
+        suspect_cnt = int(suspect.sum())
+        filled_cnt = total_cnt - empty_cnt - suspect_cnt - notrun_blank_cnt
+        need_cnt = total_cnt - notrun_blank_cnt  # 채워져 있어야 하는 행 수(미실행·결함 없음으로 비어도 되는 행 제외)
+        fill_rate_str = f"{(filled_cnt / need_cnt * 100):.1f}%" if need_cnt > 0 else "해당없음(채울 행 없음)"
         color_cnt = int(series_str.str.contains("배경|빨강|초록|노랑|주황|파랑", regex=True).sum())
 
-        valid_vals = series_str[~series_str.isin(["-", "", "None", "nan"])]
+        valid_vals = series_str[~(blank | suspect | series_str.isin(["-", "", "None", "nan"]))]
 
         # [에러수정 1] IndexError 방어: 유효한 값이 하나도 없을 때 에러가 나지 않도록 방어 코드 추가
         if not valid_vals.empty:
@@ -425,7 +493,8 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
             "전체 행 수": total_cnt,
             "기재 완료(건)": filled_cnt,
             "미기재/빈칸(건)": empty_cnt,
-            "미실행으로 인한 공란(건)": notrun_blank_cnt,
+            "오기 의심(건, '-'·특수문자·한 글자)": suspect_cnt,
+            "비어도 정상인 공란(건, 미실행·결함없음)": notrun_blank_cnt,
             "N/A 기재(건, 결함 아님)": na_cnt,
             "데이터 작성률(%)": fill_rate_str,
             "색상강조 표시(건)": color_cnt,

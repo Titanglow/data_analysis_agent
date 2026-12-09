@@ -35,7 +35,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask
 from data_agent.excel_exporter import build_korean_stat_tables, evaluate_threshold_verdict, export_analysis_to_excel, export_combined_analysis_to_excel, export_analysis_to_docx, export_combined_analysis_to_docx, parse_report_into_sections
 from data_agent.tools.visualizer import is_manufacturing_df, render_smart_charts, render_validation_banner
 from data_agent.graph import build_agent_graph
@@ -413,7 +413,7 @@ def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFra
         c for c in target_df.columns if str(c).lower() not in ("_polarion", "id", "tc id", "번호", "시트명", "파일명")
     ]
 
-    is_empty_q = any(k in q_low for k in ["미기입", "미기재", "빈칸", "공란", "누락", "비어", "없는"])
+    is_empty_q = any(k in q_low for k in ["미기입", "미기재", "빈칸", "공란", "누락", "비어", "없는", "오기", "오타"])
     is_na_q = "n/a" in q_low
     is_notrun_q = any(k in q_low for k in ["미실행", "not run"])
     is_fail_q = any(k in q_low for k in ["불합격", "fail", "빨강", "주의"])
@@ -432,6 +432,7 @@ def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFra
             s_col = text_series(target_df[col]).str.strip()
             if is_empty_q and not (is_na_q or is_notrun_q):
                 mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
+                mask |= suspect_value_mask(target_df[col])  # '-'·특수문자·한 글자 오기 의심도 함께 조회
             else:
                 if is_empty_q:
                     mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
@@ -528,7 +529,8 @@ def _execute_chat_turn(
         "FAIL·미실행·N/A·미기입(빈칸)은 서로 다른 상태입니다. 질문이 특정 상태(예: FAIL)를 물으면 "
         "[결과(판정) 컬럼 상태 집계]의 해당 건수를 먼저 정확히 답하고(0건이면 'FAIL 0건'이라고 명시), "
         "다른 상태는 '참고'로 구분해 덧붙이십시오. 미기입이나 미실행을 FAIL로 표현하지 마십시오. "
-        "N/A는 의도적 기재(불필요·원복 등)이므로 결함·미기입으로 보지 마십시오.\n"
+        "N/A는 의도적 기재(불필요·원복 등)이므로 결함·미기입으로 보지 마십시오. "
+        "'오기 의심'('-'·특수문자만, 또는 서술형 칸에 한 글자만 쓴 값)은 잘못된 기재로 이슈에 포함하되 미기입과 구분해 답하십시오.\n"
         "단, [결과(판정) 컬럼 확인]이 '없음'이면 'FAIL 0건'이 아니라 '결과 칸이 없는 절차서 파일이라 FAIL 판정 불가'라고 먼저 밝히고, "
         "미기입 현황(컬럼별 건수·해당 ID)과 항목별 분포로 답하십시오.\n\n"
         f"[현재 데이터 메모리 범위]: {scope_desc}\n"
