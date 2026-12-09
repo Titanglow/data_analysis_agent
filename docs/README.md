@@ -1,16 +1,17 @@
 # 자연어 기반 사내 데이터·문서 통합 분석 AI Agent (data_analysis_agent)
 
-엑셀/CSV/워드/텍스트 데이터를 올려 사내 기준(%)에 맞춰 다차원 분석하고, RAG(사내 지식)를 융합하여 3대 AI 비교 보고서(Word/Excel) 및 대화형 채팅 내역(.txt) 추출까지 완수하는 실무형 AI 에이전트입니다.
+엑셀/CSV/워드/텍스트 데이터를 올려 사내 기준(%)에 맞춰 다차원 분석하고, RAG(사내 지식)를 융합하여 멀티 AI 비교 보고서(Word/Excel) 및 대화형 채팅 내역(.txt) 추출까지 수행하는 실무형 AI 에이전트입니다.
+사내 공용 서버(Linux)에서는 보안을 위해 **로컬 Ollama만** 사용하며, Groq·Gemini는 PoC 비교가 필요할 때만 사용자가 직접 API 키를 입력해 쓰는 선택 옵션입니다.
 
-## 🔄 1. 한눈에 보는 파이썬(`.py`) 파일 간 실행 흐름도 (최종 아키텍처)
+## 🔄 1. 한눈에 보는 파이썬(`.py`) 파일 간 실행 흐름도 (W50 최신)
 
 ```mermaid
 flowchart TB
-    User(["👤 사용자 (웹 브라우저)"])
+    User(["👤 사용자 (웹 브라우저, 여러 명 동시 접속)"])
 
-    subgraph "Streamlit UI (app.py)"
+    subgraph "Streamlit UI (app.py + ui/)"
         Upload["📂 파일 업로드
-(Excel, CSV, Word)"]
+(Excel, CSV, Word, TXT)"]
         Sample["💡 1초 체험 샘플 로더
 (sample_file 폴더)"]
         Chat["💬 팝업 채팅방 / RAG 지식"]
@@ -18,56 +19,90 @@ flowchart TB
 ⚙️ 관리자 대량 삭제 모드"]
     end
 
-    subgraph "데이터 로드 & 분리 (data_loader.py)"
-        RealDB[("🗄️ 실무 DB
-internal_analysis.db")]
-        SampleDB[("🗄️ 샘플 DB
-sample_analysis.db")]
+    subgraph "데이터 로드 (tools/data_loader.py)"
+        Cache["⚡ 파싱 결과 세션 캐시
+(같은 파일은 재파싱 안 함)"]
+        SessionDB[("🗄️ 접속자별 세션 DB
+.session_db/{internal|sample}_세션ID.db
+(24시간 지나면 자동 정리)")]
     end
 
-    subgraph "분석 엔진 (graph.py & llm.py)"
-        Analyzer["📊 analyzer_node
-(통계/사내 기준 초과 추출)"]
+    subgraph "집계 (excel_exporter.py)"
+        Stats["📊 결과 상태 집계(PASS/FAIL/미실행/N/A/미기입)
+컬럼별 작성현황 · 사내 기준 판정"]
+    end
+
+    subgraph "분석 엔진 (graph.py → nodes/ → llm.py)"
+        Analyzer["🔎 analyzer_node
+(통계·키워드 스캔, LLM 없음)"]
         Reporter["📝 reporter_node
-(무환각 4단락 리포트)"]
-        LLM["🤖 멀티 LLM 병렬 추론
-(Ollama, Groq, Gemini)"]
+(집계표 기반 리포트, 기준값 해석 규칙)"]
+        LLM["🤖 LLM 호출
+🔒 Ollama(기본, 컨텍스트 자동 확장)
+⚡ Groq / ☁️ Gemini (선택, 키 입력 시)"]
     end
 
-    subgraph "결과 출력 (excel_exporter.py)"
+    subgraph "결과 출력"
         MasterExcel["📥 마스터 엑셀 (.xlsx)
 (비교표 + 집계 + 원본)"]
         MasterWord["📄 마스터 워드 (.docx)
 (통합 요약 + 모델별 리포트)"]
-        HistoryJSON["💾 JSON 이력 저장
-(history_real / history_sample)"]
+        HistoryJSON["💾 JSON 이력 저장 (공용)
+history_real / history_sample
+(잠금 + 원자적 쓰기, 손상 시 백업)"]
     end
 
     User --> Upload & Sample & Bookmark
-    Upload --> |업로드| RealDB
-    Sample --> |가상 파일 로드| SampleDB
-    
-    RealDB & SampleDB --> |자연어 SQL 집계| Analyzer
+    Upload --> Cache
+    Sample --> Cache
+    Cache --> |접속자 본인 DB에만 기록| SessionDB
+    SessionDB --> |"자연어 SQL (읽기 전용)"| Stats
+    Stats --> Analyzer
     Chat --> |RAG 사내 지식| Reporter
-    
+
     Analyzer --> Reporter
     Reporter --> LLM
-    
-    LLM --> MasterExcel & MasterWord & HistoryJSON
+
+    LLM --> |성공한 모델만| MasterExcel & MasterWord & HistoryJSON
     HistoryJSON --> |1초 화면 복원| Bookmark
 ```
 
-## 🚀 2. 주요 기능
-- 엑셀 양식 자동 검증 및 사내 기준값(%) 연동
-- RAG 사내 지식 문서(Word/TXT/HWP) 주입 파이프라인
-- 3대 멀티 LLM(로컬 Ollama, Groq, Gemini) 동시 병렬 분석 비교
-- 대화형 후속 질문 채팅방 (팝업 모드 및 대화 기록 내보내기 지원)
-- **분석 이력(History) 폴더 북마크 자동 저장 및 1초 복원**
-- **관리자 전용(비밀번호: 2015) 북마크 대량 삭제 및 로그 CSV 내보내기**
+> LLM 호출이 실패하면 가짜 리포트를 만들지 않고 **"분석 실패" 표시**와 원인(연결 오류, 모델 없음, 시간 초과 등)을 화면에 보여 줍니다. 모든 모델이 실패하면 이력에도 저장하지 않습니다.
 
-## 📁 3. 프로젝트 주요 폴더 및 파일
+## 🚀 2. 주요 기능
+- 엑셀 양식 자동 검증 및 사내 기준값(%) 연동 (슬라이더 0.5 단위, 제조 데이터 기본 1.5% / 그 외 50%)
+- TC 결과 판정: 결과(Result) 컬럼 값으로 PASS·FAIL·미실행·N/A·미기입을 구분 집계
+  - 기준 문장 안의 "FAIL" 같은 단어는 FAIL로 세지 않음
+  - **N/A는 의도적 기재(불필요·원복 등)로 보고 결함/미기입에서 제외**
+  - 미실행(Not Run) 행의 실행결과 칸(Actual Result·Defect ID·Tester·Executed Date) 공란은 미기입과 따로 집계
+  - 결과 컬럼이 없는 TC 절차서는 "FAIL 판정 불가"로 명시하고 미기입·항목 분포 위주로 분석
+- RAG 사내 지식 문서(Word/TXT/HWP) 주입 파이프라인
+- 멀티 LLM(로컬 Ollama 기본 + 선택적 Groq, Gemini) 병렬 분석 비교
+- 대화형 후속 질문 채팅방 (팝업 모드 및 대화 기록 내보내기 지원)
+- 외부 뉴스(RSS) 참고 조회는 **기본 꺼짐** (켜면 질문 키워드가 외부로 전송되므로 사내 데이터 분석 시 주의)
+- **분석 이력(History) 폴더 북마크 자동 저장(폴더 이름순 정렬) 및 1초 복원**
+- **관리자 전용 북마크 대량 삭제 및 로그 CSV 내보내기** (비밀번호 기본 2015, `.env`의 `ADMIN_PASSWORD`로 변경 가능)
+
+## 👥 3. 다중 사용자(서버) 운영 시 동작
+- 접속자마다 DB·API 키·로컬 모델 선택이 **세션별로 분리**되어 서로의 분석에 영향을 주지 않습니다.
+- 분석 이력(JSON)만 팀 공용으로 공유되며, 동시 저장 시에도 깨지지 않도록 잠금과 원자적 쓰기를 적용했습니다.
+- SQL 편집기는 읽기 전용이라 DELETE/UPDATE 등은 실행되지 않습니다.
+
+## ⚙️ 4. 환경 변수 (.env, 모두 선택)
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 서버 주소 |
+| `LOCAL_MODEL_NAME` | `qwen2.5-coder:7b` | 기본 로컬 모델 (화면에서 세션별 변경 가능) |
+| `OLLAMA_NUM_CTX_MAX` | `16384` | 프롬프트 길이에 맞춰 4k부터 자동 확장되는 컨텍스트 상한 |
+| `OLLAMA_TIMEOUT_SEC` | `600` | 로컬 LLM 응답 대기 시간 |
+| `LLM_CLOUD_TIMEOUT_SEC` | `90` | Groq/Gemini 응답 대기 시간 |
+| `GROQ_API_KEY` / `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`) | 없음 | 클라우드 비교용 (사이드바 입력으로도 가능) |
+| `ADMIN_PASSWORD` | `2015` | 관리자 모드 비밀번호 |
+
+## 📁 5. 프로젝트 주요 폴더 및 파일
 - `app.py`: Streamlit 메인 UI (파이프라인 통제, RAG, 팝업 채팅, 히스토리 관리)
-- `internal_analysis.db` / `sample_analysis.db` (실무/샘플 데이터 완전 분리)
-- `history_real.json` / `history_sample.json` (실무/샘플 분석 기록 영구 분리 보존)
+- `data_agent/`: LangGraph 그래프·노드, LLM 라우터, 데이터 로더, 집계/보고서(`excel_exporter.py`), UI 모듈
+- `.session_db/`: 접속자별 SQLite DB (자동 생성·자동 정리, Git 제외)
+- `history_real.json` / `history_sample.json`: 실무/샘플 분석 기록 (Git 제외)
 - `sample_file/`: 실무진 시연 및 1초 체험을 위한 샘플 엑셀/워드 문서 보관 폴더
 - `docs/`: 주간 보고서 및 상세 기획 문서 보관
