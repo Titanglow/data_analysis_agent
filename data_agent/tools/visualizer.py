@@ -250,7 +250,7 @@ def render_smart_charts(
                 )
                 fig1.update_traces(textposition="outside", cliponaxis=False)
                 fig1.update_layout(showlegend=False, margin=dict(l=20, r=70, t=45, b=20))
-                st.plotly_chart(fig1, use_container_width=True, key=f"{key_prefix}_num1")
+                st.plotly_chart(fig1, width="stretch", key=f"{key_prefix}_num1")
             else:
                 agg_basic = target_df.groupby(line_col, as_index=False)[val_col].sum().sort_values(by=val_col, ascending=True)
                 fig1 = px.bar(
@@ -259,7 +259,7 @@ def render_smart_charts(
                     title=f"① [{line_col}]별 {val_col} 합계 순위",
                 )
                 fig1.update_traces(textposition="outside", cliponaxis=False)
-                st.plotly_chart(fig1, use_container_width=True, key=f"{key_prefix}_num1")
+                st.plotly_chart(fig1, width="stretch", key=f"{key_prefix}_num1")
 
         with row1_c2:
             if defect_type_col:
@@ -270,7 +270,7 @@ def render_smart_charts(
                     title=f"② [{defect_type_col}]별 {val_col} 점유율 비중",
                 )
                 fig2.update_traces(textinfo="label+percent+value")
-                st.plotly_chart(fig2, use_container_width=True, key=f"{key_prefix}_num2")
+                st.plotly_chart(fig2, width="stretch", key=f"{key_prefix}_num2")
             else:
                 agg_pie = target_df.groupby(line_col, as_index=False)[val_col].sum()
                 fig2 = px.pie(
@@ -278,7 +278,7 @@ def render_smart_charts(
                     color_discrete_sequence=DISTINCT_PALETTE,
                     title=f"② [{line_col}]별 {val_col} 비중",
                 )
-                st.plotly_chart(fig2, use_container_width=True, key=f"{key_prefix}_num2")
+                st.plotly_chart(fig2, width="stretch", key=f"{key_prefix}_num2")
 
         row2_c1, row2_c2 = st.columns(2)
         with row2_c1:
@@ -294,7 +294,7 @@ def render_smart_charts(
                     y=defect_threshold, line_dash="dash", line_color="#DC2626",
                     annotation_text=f"사내 기준 ({defect_threshold}%)",
                 )
-                st.plotly_chart(fig3, use_container_width=True, key=f"{key_prefix}_num3")
+                st.plotly_chart(fig3, width="stretch", key=f"{key_prefix}_num3")
         with row2_c2:
             if shift_col:
                 agg_shift = target_df.groupby([shift_col, defect_type_col or line_col], as_index=False)[val_col].sum()
@@ -303,7 +303,7 @@ def render_smart_charts(
                     color_discrete_sequence=DISTINCT_PALETTE,
                     title=f"④ [{shift_col}] 교대별 비교",
                 )
-                st.plotly_chart(fig4, use_container_width=True, key=f"{key_prefix}_num4")
+                st.plotly_chart(fig4, width="stretch", key=f"{key_prefix}_num4")
         return
 
     primary_cat = _pick_best_categorical_col(
@@ -355,7 +355,7 @@ def render_smart_charts(
             xaxis_title="데이터 건수 (건)", yaxis_title=primary_cat,
             showlegend=False, margin=dict(l=20, r=85, t=48, b=25),
         )
-        st.plotly_chart(fig_c1, use_container_width=True, key=f"{key_prefix}_cat1")
+        st.plotly_chart(fig_c1, width="stretch", key=f"{key_prefix}_cat1")
 
     with r1_c2:
         vc2 = target_df[secondary_cat].astype(str).value_counts().head(10).reset_index()
@@ -368,7 +368,7 @@ def render_smart_charts(
         )
         fig_c2.update_traces(textinfo="label+percent+value")
         fig_c2.update_layout(margin=dict(l=20, r=20, t=48, b=25))
-        st.plotly_chart(fig_c2, use_container_width=True, key=f"{key_prefix}_cat2")
+        st.plotly_chart(fig_c2, width="stretch", key=f"{key_prefix}_cat2")
 
     r2_c1, r2_c2 = st.columns(2)
 
@@ -389,7 +389,7 @@ def render_smart_charts(
                     xaxis_title="건수 (건)", yaxis_title="핵심 시나리오 그룹",
                     showlegend=False, margin=dict(l=20, r=70, t=48, b=25),
                 )
-                st.plotly_chart(fig_c3, use_container_width=True, key=f"{key_prefix}_cat3")
+                st.plotly_chart(fig_c3, width="stretch", key=f"{key_prefix}_cat3")
 
     with r2_c2:
         third_cat = _pick_best_categorical_col(
@@ -414,4 +414,4 @@ def render_smart_charts(
             )
             fig_c4.update_traces(textposition="outside", cliponaxis=False)
             fig_c4.update_layout(margin=dict(l=20, r=20, t=48, b=25))
-            st.plotly_chart(fig_c4, use_container_width=True, key=f"{key_prefix}_cat4")
+            st.plotly_chart(fig_c4, width="stretch", key=f"{key_prefix}_cat4")

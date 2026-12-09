@@ -115,27 +115,52 @@ def is_llm_failure(text: str) -> bool:
     return LLM_FAILURE_MARKER in str(text or "")[:120]
 
 
+# 화면 모델 선택 목록에서 맨 앞(기본 선택)에 올 모델 우선순위.
+# .env의 LOCAL_MODEL_NAME이 있으면 그것이 최우선. 설치 안 된 모델은 건너뜀.
+# (서버 PC는 .env 없이 운영 -> llama3.1 기본, 다음 qwen2.5:7b, gemma4:12b 순. 사용자 결정 2026-12-09)
+PREFERRED_LOCAL_MODELS = [
+    "llama3.1",
+    "qwen2.5:7b",
+    "qwen2.5-coder:7b",
+    "gemma4:12b-it-q4_K_M",
+    "qwen3:8b",
+]
+# 텍스트 생성이 안 되는 임베딩 전용 모델은 분석 모델 목록에서 제외 (예: bge-m3 -> 선택 시 오류)
+_EMBEDDING_MODEL_KEYS = ("bge", "embed", "minilm", "e5-")
+
+
+def _model_key(name: str) -> str:
+    n = str(name).strip().lower()
+    return n[:-7] if n.endswith(":latest") else n
+
+
 def get_installed_ollama_models() -> list[str]:
-    """로컬 PC의 Ollama에 실제 설치된 모델 목록을 조회하고, 추천 모델 목록을 함께 반환합니다."""
-    default_models = [
-        "llama3.1",
-        "qwen2.5-coder:7b",
-        "qwen3:8b",
-        "qwen3:4b",
-        "qwen2.5:3b",
-        "llama3.1:8b"]
+    """
+    Ollama에 실제 설치된 모델 목록 (선택 목록용). 맨 앞이 기본 선택.
+    이전: 설치 목록 뒤에 미설치 추천 모델(qwen2.5-coder:7b 등)을 덧붙여서, 고르면 404 오류가 남.
+          bge-m3 같은 임베딩 모델도 목록에 섞여 있었음.
+    수정: Ollama가 응답하면 설치된 생성 모델만 보여 주고, LOCAL_MODEL_NAME -> PREFERRED_LOCAL_MODELS 순으로 앞에 정렬.
+          Ollama에 연결이 안 될 때만 추천 목록을 그대로 보여 줌.
+    """
+    env_model = (os.getenv("LOCAL_MODEL_NAME") or "").strip()
+    preferred = ([env_model] if env_model else []) + PREFERRED_LOCAL_MODELS
     try:
         base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
         req = urllib.request.Request(f"{base_url}/api/tags", method="GET")
         with urllib.request.urlopen(req, timeout=1.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            installed = [m["name"] for m in data.get("models", []) if "name" in m]
-            for m in default_models:
-                if m not in installed:
-                    installed.append(m)
-            return installed if installed else default_models
+        installed = [m["name"] for m in data.get("models", []) if "name" in m]
+        installed = [m for m in installed if not any(k in m.lower() for k in _EMBEDDING_MODEL_KEYS)]
+        if not installed:
+            return preferred
+        ordered = []
+        for p in preferred:
+            for m in installed:
+                if _model_key(m) == _model_key(p) and m not in ordered:
+                    ordered.append(m)
+        return ordered + [m for m in installed if m not in ordered]
     except Exception:
-        return default_models
+        return list(dict.fromkeys(preferred))
 
 
 def _fallback_report(mode_label: str, reason: str) -> str:

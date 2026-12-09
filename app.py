@@ -338,7 +338,7 @@ def show_admin_dashboard():
 
         del_c1, del_c2 = st.columns([1, 1])
         with del_c1:
-            if st.button("🚨 선택한 기록 영구 삭제", type="primary", use_container_width=True):
+            if st.button("🚨 선택한 기록 영구 삭제", type="primary", width="stretch"):
                 if not selected_ids_to_delete:
                     st.warning("삭제할 항목을 먼저 선택해주세요.")
                 else:
@@ -365,7 +365,7 @@ def show_admin_dashboard():
                 data=csv_bytes,
                 file_name=f"Admin_Analysis_Logs_{datetime.now().strftime('%m%d')}.csv",
                 mime="text/csv",
-                use_container_width=True
+                width="stretch"
             )
     elif pwd:
         st.error("비밀번호가 틀렸습니다.")
@@ -383,7 +383,7 @@ with up_col1:
     )
 with up_col2:
     st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
-    if st.button("🔄 업로드 파일·입력 전체 초기화", key="top_reset_all_btn", use_container_width=True):
+    if st.button("🔄 업로드 파일·입력 전체 초기화", key="top_reset_all_btn", width="stretch"):
         reset_all_inputs_and_files()
         st.rerun()
 
@@ -410,7 +410,7 @@ with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 
             )
         with sample_btn_c2:
             st.markdown("<div style='margin-top:28px;'></div>", unsafe_allow_html=True)
-            if st.button("🚀 선택한 샘플 파일 셋업", type="primary", use_container_width=True):
+            if st.button("🚀 선택한 샘플 파일 셋업", type="primary", width="stretch"):
                 st.session_state["use_sample_data"] = True
                 st.session_state["history_view_mode"] = False
                 st.session_state["selected_sample_data_file"] = str(sample_dir / selected_sample)
@@ -585,7 +585,7 @@ with st.sidebar:
         _apply_theme_to_toml(is_dark=new_is_dark)
         st.rerun()
 
-    if st.button("🔄 업로드 파일 & 전체 입력 초기화", key="sidebar_reset_all", type="primary", use_container_width=True):
+    if st.button("🔄 업로드 파일 & 전체 입력 초기화", key="sidebar_reset_all", type="primary", width="stretch"):
         reset_all_inputs_and_files()
         st.rerun()
 
@@ -647,7 +647,7 @@ with st.sidebar:
                             f"🤖 {model_names}"
                         )
 
-                    if st.button("▶️ 선택한 기록 불러오기", use_container_width=True, key=f"hist_btn_{is_sample}"):
+                    if st.button("▶️ 선택한 기록 불러오기", width="stretch", key=f"hist_btn_{is_sample}"):
                         chosen = next(h for h in items if h["id"] == selected_id)
 
                         df_restored = pd.DataFrame(chosen["target_df"]).convert_dtypes()
@@ -674,11 +674,11 @@ with st.sidebar:
             _render_history_tab(history_sample, is_sample=True, tgt_path=HISTORY_FILE_PATH_SAMPLE)
 
         st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("⚙️ 관리자 모드 (기록 대량 삭제)", type="secondary", use_container_width=True):
+        if st.button("⚙️ 관리자 모드 (기록 대량 삭제)", type="secondary", width="stretch"):
             show_admin_dashboard()
 
     if st.session_state["saved_results"]:
-        if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", use_container_width=True):
+        if st.button("🗑️ 화면 AI 결과만 비우기", key="sidebar_reset_res", width="stretch"):
             st.session_state["saved_results"] = {}
             st.session_state["pipeline_logs"] = []
             st.rerun()
@@ -834,7 +834,7 @@ else:
         with st.expander(f"📎 보조 시트({', '.join(aux_sheets.keys())}) 원문 보기 (메인 집계 건수 오염 방지를 위해 자동 분리됨)", expanded=False):
             for a_name, a_df in aux_sheets.items():
                 st.markdown(f"**■ 시트명: `{a_name}`**")
-                st.dataframe(style_dataframe_with_colors(a_df), use_container_width=True, hide_index=True)
+                st.dataframe(style_dataframe_with_colors(a_df), width="stretch", hide_index=True)
 
     pipeline_slot.markdown(
         build_pipeline_status_html(
@@ -869,12 +869,12 @@ else:
         if is_history_loaded:
             df = raw_df
             st.success("✅ [과거 기록 복원 모드] DB 쿼리 실행 없이 저장된 과거 데이터를 즉시 렌더링합니다.")
-            st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+            st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
         else:
             try:
                 df = run_sql_query(auto_sql, db_path=_active_db_path())
                 st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
-                st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+                st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
                 if nl_question.strip():
                     active_filter_text = nl_question.strip()
             except Exception as e:
@@ -887,7 +887,7 @@ else:
         if not is_history_loaded and kw_input.strip():
             df = filter_by_keywords(raw_df, kw_input, match_all=match_type.startswith("AND"))
             active_filter_text = f"키워드({kw_input.strip()})"
-        st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+        st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
 
     with tab_sql:
         sql_input = st.text_area("수동 SQL 입력", value=auto_sql, height=80)
@@ -895,7 +895,7 @@ else:
             try:
                 df = run_sql_query(sql_input, db_path=_active_db_path())
                 st.success(f"쿼리 실행 성공: {len(df):,}건 조회됨")
-                st.dataframe(style_dataframe_with_colors(df), use_container_width=True, hide_index=True)
+                st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
             except Exception as e:
                 st.error(f"오류: {e}")
 
@@ -909,7 +909,7 @@ else:
                         data=f,
                         file_name=_active_db_download_name(),
                         mime="application/octet-stream",
-                        use_container_width=True,
+                        width="stretch",
                     )
             with dl_c2:
                 # .sql 덤프(DB 전체 iterdump)를 매 실행마다 만들던 것 -> DB 내용/SQL이 같으면 재사용
@@ -926,7 +926,7 @@ else:
                     file_name="internal_analysis_dump.sql",
                     mime="application/sql",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
     target_df = df if len(df) > 0 else raw_df

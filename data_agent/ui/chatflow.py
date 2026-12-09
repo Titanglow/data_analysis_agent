@@ -611,24 +611,24 @@ def render_chat_messenger_ui(
                 file_name=f"chat_history_{datetime.now().strftime('%m%d_%H%M')}.txt",
                 mime="text/plain",
                 key=f"dl_chat_{key_suffix}",
-                use_container_width=True,
+                width="stretch",
                 disabled=not bool(st.session_state["chat_history"])
             )
         with b_col2:
-            if st.button("🗑️ 비우기", key=f"clear_chat_{key_suffix}", use_container_width=True):
+            if st.button("🗑️ 비우기", key=f"clear_chat_{key_suffix}", width="stretch"):
                 st.session_state["chat_history"] = []
                 st.rerun()
 
     st.caption("⚡ **빠른 질문 칩 (클릭 시 전체 조회 데이터를 전수 검사하여 즉시 답변합니다):**")
     chip_c1, chip_c2, chip_c3, chip_c4 = st.columns(4)
     triggered_q = None
-    if chip_c1.button("🔍 컬럼별 미기입 TC ID 명단", key=f"chip1_{key_suffix}", use_container_width=True):
+    if chip_c1.button("🔍 컬럼별 미기입 TC ID 명단", key=f"chip1_{key_suffix}", width="stretch"):
         triggered_q = f"현재 조회된 {len(target_df)}건 중에서 미기입(빈칸/공란)이 있는 컬럼 이름과, 각 컬럼별로 미기입된 실제 TC ID(및 제목) 목록을 빠짐없이 알려줘."
-    if chip_c2.button("📊 상위 집중 항목 요약", key=f"chip2_{key_suffix}", use_container_width=True):
+    if chip_c2.button("📊 상위 집중 항목 요약", key=f"chip2_{key_suffix}", width="stretch"):
         triggered_q = f"현재 조회된 {len(target_df)}건에서 사내 기준({defect_threshold}%) 이상이거나 가장 비중이 큰 상위 3개 항목의 건수와 비중을 요약해줘."
-    if chip_c3.button("📋 분석 데이터 핵심 5줄 요약", key=f"chip3_{key_suffix}", use_container_width=True):
+    if chip_c3.button("📋 분석 데이터 핵심 5줄 요약", key=f"chip3_{key_suffix}", width="stretch"):
         triggered_q = f"현재 분석한 {len(target_df)}건 데이터의 핵심 현황과 주요 분포 특징, 확인 필요 사항을 한눈에 파악할 수 있게 5줄 이내로 깔끔하게 요약해줘."
-    if chip_c4.button("🧪 사내 지식 기반 조치 제안", key=f"chip4_{key_suffix}", use_container_width=True):
+    if chip_c4.button("🧪 사내 지식 기반 조치 제안", key=f"chip4_{key_suffix}", width="stretch"):
         triggered_q = f"업로드된 사내 규정이나 회의록 지식이 있다면 이를 반드시 인용해서, 이 데이터의 취약점에 대한 실무 조치 제안 3가지를 정리해줘."
 
     user_input = st.chat_input(
@@ -665,7 +665,7 @@ def render_chat_messenger_ui(
                 if msg.get("matched_df") is not None and len(msg["matched_df"]) > 0:
                     st.caption(f"📌 **전체 {len(target_df)}건 중 질문 조건에 정확히 매칭된 행 ({len(msg['matched_df'])}건):**")
                     # PyArrow 에러 방지를 위해 astype(str) 처리
-                    st.dataframe(style_dataframe_with_colors(msg["matched_df"].astype(str)), use_container_width=True, hide_index=True)
+                    st.dataframe(style_dataframe_with_colors(msg["matched_df"].astype(str)), width="stretch", hide_index=True)
 
 
 def render_floating_popup_chat_window(
@@ -689,16 +689,16 @@ def render_floating_popup_chat_window(
             )
         with h_c2:
             size_label = "🗕 기본폭" if st.session_state.get("chat_popup_wide") else "🔍 폭확대"
-            if st.button(size_label, key="float_toggle_wide_btn", use_container_width=True):
+            if st.button(size_label, key="float_toggle_wide_btn", width="stretch"):
                 st.session_state["chat_popup_wide"] = not st.session_state.get("chat_popup_wide", False)
                 st.rerun()
         with h_c3:
             min_label = "➕ 펼치기" if st.session_state.get("chat_popup_minimized") else "➖ 접기"
-            if st.button(min_label, key="float_toggle_min_btn", use_container_width=True):
+            if st.button(min_label, key="float_toggle_min_btn", width="stretch"):
                 st.session_state["chat_popup_minimized"] = not st.session_state.get("chat_popup_minimized", False)
                 st.rerun()
         with h_c4:
-            if st.button("✖ 닫기", key="float_close_popup_btn", type="primary", use_container_width=True):
+            if st.button("✖ 닫기", key="float_close_popup_btn", type="primary", width="stretch"):
                 st.session_state["chat_popup_mode"] = False
                 st.session_state["chat_popup_minimized"] = False
                 st.rerun()
@@ -719,7 +719,7 @@ def render_floating_popup_chat_window(
                 render_smart_charts(target_df, key_prefix="float_popup_chart", defect_threshold=defect_threshold)
             with p_t2:
                 # PyArrow 에러 방지를 위해 astype(str) 처리
-                st.dataframe(style_dataframe_with_colors(target_df.astype(str)), use_container_width=True, hide_index=True, height=200)
+                st.dataframe(style_dataframe_with_colors(target_df.astype(str)), width="stretch", hide_index=True, height=200)
             with p_t3:
                 saved_res = st.session_state.get("saved_results", {})
                 if saved_res:
@@ -799,14 +799,14 @@ def render_visualization_fragment(
                 title=f"[{x_col}]별 {y_plot} 비교 (상위 30개)",
             )
             fig_custom.update_traces(textposition="outside", cliponaxis=False)
-            st.plotly_chart(fig_custom, use_container_width=True, key="frag_custom_chart")
+            st.plotly_chart(fig_custom, width="stretch", key="frag_custom_chart")
 
     with v_tab3:
         korean_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
         for t_title, t_df in korean_tables.items():
             st.markdown(f"**■ {t_title}**")
             # PyArrow 에러 방지를 위해 astype(str) 처리
-            st.dataframe(style_dataframe_with_colors(t_df.astype(str)), use_container_width=True, hide_index=True)
+            st.dataframe(style_dataframe_with_colors(t_df.astype(str)), width="stretch", hide_index=True)
 
 
 def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
@@ -847,7 +847,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 st.session_state["is_analyzing"] = True
                 st.session_state["do_analysis_run"] = True
 
-            st.button(btn_label, type="primary", use_container_width=True, disabled=is_analyzing, on_click=_lock_ui_and_trigger)
+            st.button(btn_label, type="primary", width="stretch", disabled=is_analyzing, on_click=_lock_ui_and_trigger)
             run_clicked = st.session_state.pop("do_analysis_run", False)
 
         with bm_col2:
@@ -883,7 +883,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 st.session_state["bookmark_folder_name"] = selected_opt
 
     with btn_c2:
-        if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", use_container_width=True, disabled=is_analyzing):
+        if st.button("🔄 파일·입력 전체 초기화", key="reset_btn_bottom", width="stretch", disabled=is_analyzing):
             st.session_state["uploader_key"] += 1
             st.session_state["saved_results"] = {}
             st.session_state["last_analyzed_df"] = None
@@ -1090,7 +1090,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             return "color: #059669; font-weight: bold;" if isinstance(val, str) and ("Groq" in val or "Ollama" in val or "Gemini" in val) else ""
 
         # PyArrow 에러 방지를 위해 astype(str) 처리
-        st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), width="stretch", hide_index=True)
 
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
@@ -1135,7 +1135,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 key="dl_combined_master_xlsx",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             )
         with top_c3:
             st.download_button(
@@ -1144,14 +1144,14 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 file_name="report_ALL_models_combined.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 key="dl_combined_master_docx",
-                use_container_width=True,
+                width="stretch",
             )
 
         cols = st.columns(len(display_models))
         for idx, m_code in enumerate(display_models):
             res_item = saved[m_code]
             with cols[idx]:
-                if st.button(f"📊 {MODEL_LABELS.get(m_code, m_code)}\n(클릭 시 시각화 팝업 열기 🔍)", key=f"title_btn_{m_code}", use_container_width=True):
+                if st.button(f"📊 {MODEL_LABELS.get(m_code, m_code)}\n(클릭 시 시각화 팝업 열기 🔍)", key=f"title_btn_{m_code}", width="stretch"):
                     show_model_visual_popup(m_code, res_item, popup_df, defect_threshold)
 
                 st.info(
@@ -1174,7 +1174,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         file_name=f"report_{m_code}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         key=f"dl_persist_xlsx_{m_code}_{idx}",
-                        use_container_width=True,
+                        width="stretch",
                     )
                 with dl_b2:
                     st.download_button(
@@ -1183,7 +1183,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         file_name=f"report_{m_code}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         key=f"dl_persist_docx_{m_code}_{idx}",
-                        use_container_width=True,
+                        width="stretch",
                     )
 
 
@@ -1323,7 +1323,7 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 key=f"popup_dl_xlsx_{m_code}",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             )
     with p_c2:
         if res_data.get("docx_bytes"):
@@ -1333,7 +1333,7 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
                 file_name=f"report_{m_code}.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 key=f"popup_dl_docx_{m_code}",
-                use_container_width=True,
+                width="stretch",
             )
 
 
@@ -1352,7 +1352,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                 "- 화면 우측에 떠 있는 **팝업 채팅창**을 켜둔 채로 **마우스 스크롤 휠을 위아래로 자유롭게 굴려 1번(조회 표) · 2번(그래프 차트) · 3번(AI 리포트)을 마음대로 왔다 갔다 하며 확인**하실 수 있습니다!\n"
                 "- 팝업창 우측 상단의 **[✖ 닫기]** 또는 아래 버튼을 누르면 즉시 원래 4번 채팅방으로 돌아옵니다."
             )
-            if st.button("🔽 팝업 채팅창 닫고 여기(하단 4번 채팅방)로 복귀하기", key="return_inline_chat_btn", type="primary", use_container_width=True):
+            if st.button("🔽 팝업 채팅창 닫고 여기(하단 4번 채팅방)로 복귀하기", key="return_inline_chat_btn", type="primary", width="stretch"):
                 st.session_state["chat_popup_mode"] = False
                 st.session_state["chat_popup_minimized"] = False
                 st.rerun()
@@ -1373,7 +1373,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     "우측 버튼을 누르면 **팝업 채팅창**이 뜨며, 팝업을 띄워둔 채로 **1·2·3번 화면을 자유롭게 위아래로 스크롤**할 수 있습니다."
                 )
             with pop_c2:
-                if st.button("🗗 팝업 채팅창 모드로 열기 (1·2·3번 자유 스크롤)", key="open_floating_popup_btn", type="primary", use_container_width=True):
+                if st.button("🗗 팝업 채팅창 모드로 열기 (1·2·3번 자유 스크롤)", key="open_floating_popup_btn", type="primary", width="stretch"):
                     st.session_state["chat_popup_mode"] = True
                     st.session_state["chat_popup_minimized"] = False
                     st.rerun()
@@ -1554,12 +1554,12 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     file_name="report_3x_consistency_review.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
             st.markdown("##### ① 1~3회차 정량 채점 및 인용 수치 요약표")
             # PyArrow 에러 방지를 위해 astype(str) 처리
-            st.dataframe(b_df.astype(str), use_container_width=True, hide_index=True)
+            st.dataframe(b_df.astype(str), width="stretch", hide_index=True)
 
             st.markdown("##### ② [핵심 진단] 1·2·3회차 중 무엇이 같고, 무엇이 달라졌나?")
             for note in c_data["diff_notes"]:
@@ -1567,7 +1567,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
 
             st.markdown("##### ③ 1회차 vs 2회차 vs 3회차 단락별 실제 출력 내용 나란히 비교")
             # PyArrow 에러 방지를 위해 astype(str) 처리
-            st.dataframe(sec_df.astype(str), use_container_width=True, hide_index=True)
+            st.dataframe(sec_df.astype(str), width="stretch", hide_index=True)
 
             with st.expander("🔎 1회차 · 2회차 · 3회차 리포트 원문 전체 나란히 보기 (클릭)", expanded=False):
                 r_c1, r_c2, r_c3 = st.columns(3)
