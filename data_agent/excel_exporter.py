@@ -323,6 +323,30 @@ def exempt_mask_for_column(df: pd.DataFrame, col, notrun_mask: pd.Series, exec_c
     return pd.Series(False, index=df.index)
 
 
+def column_applicable_mask(df: pd.DataFrame, col) -> pd.Series:
+    """
+    여러 시트(또는 여러 파일)를 합친 표에서, 이 컬럼이 원래 있던 시트의 행만 True.
+    이전: 요구사항(18)+테스트케이스(44)+RTM(18) 시트를 합치면 테스트케이스에만 있는 Inputdata 칸이
+          다른 시트 36행에서도 '빈칸'으로 세어져 미기입이 부풀려짐(37건 -> 73건).
+    시트별 원래 컬럼 목록(df.attrs['sheet_columns'])이 있으면 그것을 쓰고,
+    없으면(여러 파일 통합 등) 그 시트(파일)에서 이 컬럼이 전부 비어 있을 때 '원래 없던 칸'으로 봄.
+    """
+    full = pd.Series(True, index=df.index)
+    keys = [k for k in ("파일명", "시트명") if k in df.columns]
+    if not keys or col in keys or len(df) == 0:
+        return full
+    group = df[keys].astype(str).agg(" | ".join, axis=1)
+    if group.nunique() <= 1:
+        return full
+    has_value = (~_blank_mask(df[col])).groupby(group).transform("any").astype(bool)
+    sheet_cols = df.attrs.get("sheet_columns") or {}
+    if sheet_cols and "시트명" in df.columns:
+        known = df["시트명"].astype(str).map(lambda s: s in sheet_cols)
+        declared = df["시트명"].astype(str).map(lambda s: col in sheet_cols.get(s, ()))
+        return (declared & known) | (has_value & ~known)
+    return has_value
+
+
 def _blank_mask(s: pd.Series) -> pd.Series:
     u = text_series(s).str.strip().str.upper()
     return u.isin(_BLANK_TOKENS) | u.str.startswith("[빈칸")
@@ -378,12 +402,13 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
         suspect = suspect_value_mask(df[col]) if col not in result_cols else df[col].map(classify_result_value).eq(SUSPECT_STATUS)
         # 미실행 행의 실행결과 칸(Actual Result·Defect ID·Tester 등)은 비어 있거나 '-'여도 정상 -> 제외
         exempt = exempt_mask_for_column(df, col, notrun_mask, exec_cols)
-        excluded_by_notrun += int(((blank | suspect) & exempt).sum())
-        blank = blank & ~exempt
-        suspect = suspect & ~exempt
+        applicable = column_applicable_mask(df, col)  # 이 컬럼이 없던 시트의 행은 미기입으로 세지 않음
+        excluded_by_notrun += int(((blank | suspect) & exempt & applicable).sum())
+        blank = blank & ~exempt & applicable
+        suspect = suspect & ~exempt & applicable
         empty_count = int(blank.sum())
         suspect_count = int(suspect.sum())
-        red_count = s_col.str.contains("빨강").sum()  # 셀 배경색 강조 태그
+        red_count = int((s_col.str.contains("빨강") & applicable).sum())  # 셀 배경색 강조 태그
         if col in result_cols:
             cls = df[col].map(classify_result_value)
             notrun_count = int((cls == "미실행(Not Run)").sum())
@@ -394,7 +419,8 @@ def evaluate_threshold_verdict(df: pd.DataFrame, threshold: float = DEFAULT_DEFE
             fail_count = 0
 
         total_defect = empty_count + suspect_count + notrun_count + fail_count + red_count
-        defect_rate = (total_defect / len(df) * 100) if len(df) > 0 else 0.0
+        base_rows = int(applicable.sum())
+        defect_rate = (total_defect / base_rows * 100) if base_rows > 0 else 0.0
 
         if defect_rate > threshold:
             types = []
@@ -451,17 +477,20 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
             suspect = df[col].map(classify_result_value).eq(SUSPECT_STATUS)
         na_cnt = int(series_str.str.upper().isin(["N/A", "NA"]).sum())
         exempt = exempt_mask_for_column(df, col, notrun_mask, exec_cols)
-        notrun_blank_cnt = int(((blank | suspect) & exempt).sum())
-        blank = blank & ~exempt
-        suspect = suspect & ~exempt
+        applicable = column_applicable_mask(df, col)
+        other_sheet_cnt = int((~applicable).sum())  # 이 컬럼이 없는 다른 시트의 행 (미기입 아님)
+        notrun_blank_cnt = int(((blank | suspect) & exempt & applicable).sum())
+        blank = blank & ~exempt & applicable
+        suspect = suspect & ~exempt & applicable
         empty_cnt = int(blank.sum())
         suspect_cnt = int(suspect.sum())
-        filled_cnt = total_cnt - empty_cnt - suspect_cnt - notrun_blank_cnt
-        need_cnt = total_cnt - notrun_blank_cnt  # 채워져 있어야 하는 행 수(미실행으로 비어도 되는 행 제외)
+        col_total = total_cnt - other_sheet_cnt
+        filled_cnt = col_total - empty_cnt - suspect_cnt - notrun_blank_cnt
+        need_cnt = col_total - notrun_blank_cnt  # 채워져 있어야 하는 행 수(미실행·다른 시트 행 제외)
         fill_rate_str = f"{(filled_cnt / need_cnt * 100):.1f}%" if need_cnt > 0 else "해당없음(채울 행 없음)"
         color_cnt = int(series_str.str.contains("배경|빨강|초록|노랑|주황|파랑", regex=True).sum())
 
-        valid_vals = series_str[~(blank | suspect | series_str.isin(["-", "", "None", "nan"]))]
+        valid_vals = series_str[applicable & ~(blank | suspect | series_str.isin(["-", "", "None", "nan"]))]
 
         # [에러수정 1] IndexError 방어: 유효한 값이 하나도 없을 때 에러가 나지 않도록 방어 코드 추가
         if not valid_vals.empty:
@@ -476,6 +505,7 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
         col_status_rows.append({
             "컬럼(항목)명": col,
             "전체 행 수": total_cnt,
+            "대상 행 수(건, 이 컬럼이 있는 시트)": col_total,
             "기재 완료(건)": filled_cnt,
             "미기재/빈칸(건)": empty_cnt,
             "오기 의심(건, '-'·특수문자·한 글자)": suspect_cnt,
@@ -502,12 +532,16 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
 
     cat_candidates = [
         c for c in all_cols
-        if any(k in c.lower() for k in ["category", "priority", "severity", "precondition", "status", "actual", "불량유형", "시간대", "분류"])
+        if any(k in c.lower() for k in ["category", "priority", "severity", "precondition", "status", "actual", "불량유형", "시간대", "분류", "카테고리", "우선순위", "중요도", "심각도"])
            and c != title_col
     ]
-    for c_col in cat_candidates[:3]:
+    # 여러 시트를 합친 경우 행이 많은(주 시트) 분류 컬럼부터: 요구사항 시트의 카테고리·우선순위에 밀려 TC의 Priority가 빠지지 않게
+    cat_candidates.sort(key=lambda c: -int(column_applicable_mask(df, c).sum()))
+    for c_col in cat_candidates[:4]:
         # [에러수정 2] TypeError 방어: apply 안의 함수가 무조건 문자열(str)만 받도록 이중 안전장치(str(x)) 추가
-        clean_s = df[c_col].astype(str).apply(lambda x: re.sub(r"\s*\[[^\]]+\]", "", str(x)).strip())
+        c_app = column_applicable_mask(df, c_col)  # 이 컬럼이 없는 시트의 행(nan)은 분포에서 제외
+        clean_s = df.loc[c_app, c_col].astype(str).apply(lambda x: re.sub(r"\s*\[[^\]]+\]", "", str(x)).strip())
+        c_total = int(c_app.sum())
 
         if clean_s.nunique() > 12 and len(df) >= 10:
             grp_df = cluster_text_series_by_topic(clean_s, max_groups=8)
@@ -519,7 +553,7 @@ def build_korean_stat_tables(df: pd.DataFrame, aux_sheets: dict[str, pd.DataFram
             vc = clean_s.value_counts()
             c_rows = []
             for val_name, cnt in vc.head(12).items():
-                share = (cnt / total_cnt * 100) if total_cnt > 0 else 0.0
+                share = (cnt / c_total * 100) if c_total > 0 else 0.0
                 c_rows.append({
                     f"[{c_col}] 구분": val_name,
                     "건수(건)": int(cnt),
@@ -561,28 +595,44 @@ def key_issue_facts(tables: dict[str, pd.DataFrame], top_n: int = 3) -> str:
     if status is not None and len(status) > 0:
         blank_col = "미기재/빈칸(건)"
         susp_col = next((c for c in status.columns if str(c).startswith("오기 의심")), None)
-        total = int(status["전체 행 수"].iloc[0]) if "전체 행 수" in status.columns else 0
+        base_col = next((c for c in status.columns if str(c).startswith("대상 행 수")), "전체 행 수")
 
         def _top(col, label):
             if col is None or col not in status.columns:
                 return f"{label} 0건"
-            s = status[["컬럼(항목)명", col]].copy()
+            cols = ["컬럼(항목)명", col] + ([base_col] if base_col in status.columns else [])
+            s = status[cols].copy()
             s = s[s[col].astype(int) > 0].sort_values(col, ascending=False).head(top_n)
             if len(s) == 0:
                 return f"{label} 0건(전 컬럼)"
-            items = [f"{r['컬럼(항목)명']} {int(r[col])}건({int(r[col]) / total * 100:.1f}%)" if total else f"{r['컬럼(항목)명']} {int(r[col])}건"
-                     for _, r in s.iterrows()]
+            items = []
+            for _, r in s.iterrows():
+                base = int(r[base_col]) if base_col in s.columns else 0
+                items.append(f"{r['컬럼(항목)명']} {int(r[col])}건({int(r[col]) / base * 100:.1f}%)" if base else f"{r['컬럼(항목)명']} {int(r[col])}건")
             return f"{label} 상위: " + ", ".join(items)
 
         parts.append(_top(blank_col, "미기입"))
         parts.append(_top(susp_col, "오기 의심"))
+    issue_types = []
+    if status is not None and len(status) > 0:
+        if "미기재/빈칸(건)" in status.columns and status["미기재/빈칸(건)"].astype(int).sum() > 0:
+            issue_types.append("미기입")
+        if susp_col and status[susp_col].astype(int).sum() > 0:
+            issue_types.append("오기 의심")
     for k in tables:
         m = re.search(r"TC 품질 점검① .*?\((\d+)건\)", k)
         if m:
             parts.append(f"기대결과 누락 TC {m.group(1)}건")
+            if int(m.group(1)) > 0:
+                issue_types.append("기대결과 누락")
         m = re.search(r"TC 품질 점검② 중복 의심 TC \((\d+)묶음", k)
         if m:
             parts.append(f"중복 의심 {m.group(1)}묶음")
+            if int(m.group(1)) > 0:
+                issue_types.append("중복 의심")
+    dist_cols = [m.group(1) for k in tables for m in [re.search(r"\[(.+?)\] (?:항목별 분포|유형별 요약) 집계", k)] if m]
+    parts.append("분류 분포 표: " + (", ".join(dist_cols) if dist_cols else "없음"))
+    parts.append("근본 대책 대상 유형: " + (", ".join(issue_types) if issue_types else "없음"))
     return " / ".join(parts)
 
 

@@ -35,7 +35,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
     parse_llm_check_output, parse_llm_verify_output,
@@ -435,12 +435,14 @@ def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFra
                 mask |= target_df[col].astype(str).str.contains("빨강", na=False)
         for col in check_cols:
             s_col = text_series(target_df[col]).str.strip()
+            # 여러 시트를 합친 경우, 이 컬럼이 없는 시트의 행은 빈칸으로 조회하지 않음
+            applicable = column_applicable_mask(target_df, col)
             if is_empty_q and not (is_na_q or is_notrun_q):
-                mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
-                mask |= suspect_value_mask(target_df[col])  # '-'·특수문자·한 글자 오기 의심도 함께 조회
+                mask |= (s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")) & applicable
+                mask |= suspect_value_mask(target_df[col]) & applicable  # '-'·특수문자·한 글자 오기 의심도 함께 조회
             else:
                 if is_empty_q:
-                    mask |= s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")
+                    mask |= (s_col.isin(["-", "", "(빈칸)", "nan", "None", "<NA>"]) | s_col.str.startswith("[빈칸")) & applicable
                 if is_na_q:
                     mask |= s_col.str.upper() == "N/A"
                 if is_notrun_q:

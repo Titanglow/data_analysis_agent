@@ -121,6 +121,42 @@ def _sanitize_report_format(text: str, has_color_cells: bool = False) -> str:
     return "\n".join(cleaned_lines).strip()
 
 
+_MEASURE_TYPES = ("미기입", "오기 의심", "기대결과 누락", "중복 의심")
+
+
+def _drop_zero_type_measures(report_text: str, data_summary: str) -> str:
+    """
+    4번 '근본 대책'에서 0건인 문제 유형의 대책을 지움.
+    소형 모델이 '0건인 유형은 쓰지 말라'는 지시를 무시하고 기대결과 누락·중복 의심 대책을 습관적으로 적어서,
+    [핵심 숫자]의 '근본 대책 대상 유형'에 없는 유형은 코드로 걸러냄.
+    """
+    m = re.search(r"근본 대책 대상 유형: ([^/\n]+)", data_summary or "")
+    if not m:
+        return report_text
+    allowed = {x.strip() for x in m.group(1).split(",")}
+    banned = [t for t in _MEASURE_TYPES if t not in allowed]
+    if not banned:
+        return report_text
+
+    def _starts_banned(seg: str) -> bool:
+        s = re.sub(r"^[\s\-*•·]*(\*\*)?", "", seg)
+        return any(s.startswith(b) for b in banned) and ("→" in s or "->" in s or ":" in s)
+
+    out, in_sec4 = [], False
+    for line in report_text.splitlines():
+        if line.lstrip().startswith("#"):
+            in_sec4 = "4." in line
+        if in_sec4:
+            if _starts_banned(line):
+                continue
+            if "근본 대책" in line and ("→" in line or "->" in line):
+                head, sep, body = line.partition(":") if ":" in line else ("", "", line)
+                segs = [s for s in re.split(r"[,;] (?=\S)", body) if not _starts_banned(s)]
+                line = (head + sep + ", ".join(segs)) if segs else line
+        out.append(line)
+    return "\n".join(out)
+
+
 def _ensure_complete_report(
     report_text: str,
     verdict_banner: str,
@@ -221,7 +257,7 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
 - 전체 조회 건수, 실제 존재하는 주요 컬럼 구성, 사내 기준({defect_threshold}%) 대비 미기입(공란)·오기 의심 또는 판정 상태 핵심 요약 (N/A는 결함 아님)
 
 ### 2. 실제 분류 컬럼별 분포 & 주요 시나리오 그룹핑 심층 분석
-- **실제 분류 컬럼별 분포**: '[컬럼명] 항목별 분포 집계' 표가 있는 분류 열(예: Category, Priority, Test Technique, Domain, Sub System 등)의 항목별 건수 (비중%) 및 사내 기준({defect_threshold}%) 이상 집중 항목 정리. 그런 표가 하나도 없으면 '분류 컬럼 없음'이라고 한 줄만 쓰고, TC ID·Title·Procedure 같은 컬럼의 작성 건수를 분포처럼 나열하지 마십시오.
+- **실제 분류 컬럼별 분포**: '[컬럼명] 항목별 분포 집계' 표가 있는 분류 열(예: Category, Priority, Test Technique, Domain, Sub System 등)의 항목별 건수 (비중%) 및 사내 기준({defect_threshold}%) 이상 집중 항목 정리. [핵심 숫자]의 '분류 분포 표'에 컬럼이 나와 있으면 그 표의 분포를 반드시 쓰고, '없음'일 때만 '분류 컬럼 없음'이라고 한 줄만 쓰고, TC ID·Title·Procedure 같은 컬럼의 작성 건수를 분포처럼 나열하지 마십시오.
 - **시나리오 키워드 그룹핑 분포**: [유사 시나리오·키워드 그룹핑 집계] 표에 나온 상위 시나리오 묶음별 건수 (비중%)와 대표 사례 1~2건만 짧게 인용
 
 ### 3. 데이터 품질 리스크 및 취약 구간 진단 (사내 기준 {defect_threshold}% 관점)
@@ -232,7 +268,7 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
 ### 4. 실무 조치 제안 (시점별 로드맵 및 R&R)
 (아래 두 줄을 반드시 모두 작성하십시오. 괄호 안 설명을 그대로 베끼지 말고, 이 데이터의 실제 컬럼명·TC ID·건수를 넣어 구체적으로 쓰십시오.)
 - **즉시 조치 (24시간 내 / QA·검증 엔지니어)**: (기대결과 누락 TC, 미기입·오기 의심이 많은 컬럼, 중복 의심 TC 등 바로 고칠 대상을 ID·건수와 함께)
-- **근본 대책 (1개월 내 / 개발·품질관리 파트)**: ([핵심 숫자]에서 1건 이상인 문제 유형만, 유형마다 서로 다른 재발 방지책을 한 가지씩. 0건인 유형은 쓰지 마십시오. 같은 문장을 반복하지 마십시오. 예: 기대결과 누락 → TC 등록 시 기대결과 필수 입력 검토, 중복 의심 → 신규 TC 등록 전 유사 TC 검색)
+- **근본 대책 (1개월 내 / 개발·품질관리 파트)**: ([핵심 숫자]의 '근본 대책 대상 유형'에 있는 유형만, 유형마다 서로 다른 재발 방지책을 '유형 → 대책' 형식으로 한 가지씩. 거기 없는 유형(0건)은 쓰지 마십시오. 같은 문장을 반복하지 마십시오.)
 """
     else:
         prompt = f"""당신은 사내 데이터 분석 전문 AI 에이전트입니다.
@@ -272,6 +308,8 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
             "llm_error": raw_report,
             "elapsed_time": round(prev_elapsed + elapsed, 2),
         }
+    if is_tc:
+        raw_report = _drop_zero_type_measures(raw_report, data_summary)
     final_report = _ensure_complete_report(
         raw_report, verdict_banner=verdict_banner, is_tc=is_tc, has_color_cells=has_color_cells
     )

@@ -112,6 +112,8 @@ def load_and_sync_to_db(uploaded_file, selected_sheet="ALL", db_path=None, write
                 temp_df.insert(0, '시트명', s)
             dfs_to_concat.append(temp_df)
         combined_df = pd.concat(dfs_to_concat, ignore_index=True) if dfs_to_concat else pd.DataFrame()
+        # 시트마다 원래 있던 컬럼 목록: 다른 시트에만 있는 칸을 '미기입'으로 세지 않기 위해 사용 (excel_exporter.column_applicable_mask)
+        combined_df.attrs["sheet_columns"] = {s: [str(c) for c in df_dict[s].columns] for s in main_sheets}
 
     if "파일명" not in combined_df.columns and len(combined_df) > 0:
         combined_df.insert(0, '파일명', uploaded_file.name)
