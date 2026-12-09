@@ -124,16 +124,19 @@ def _sanitize_report_format(text: str, has_color_cells: bool = False) -> str:
 _MEASURE_TYPES = ("미기입", "오기 의심", "기대결과 누락", "중복 의심")
 
 
-def _drop_zero_type_measures(report_text: str, data_summary: str) -> str:
+def _drop_zero_type_measures(report_text: str, data_summary: str, allowed_types: list | None = None) -> str:
     """
     4번 '근본 대책'에서 0건인 문제 유형의 대책을 지움.
     소형 모델이 '0건인 유형은 쓰지 말라'는 지시를 무시하고 기대결과 누락·중복 의심 대책을 습관적으로 적어서,
     [핵심 숫자]의 '근본 대책 대상 유형'에 없는 유형은 코드로 걸러냄.
     """
-    m = re.search(r"근본 대책 대상 유형: ([^/\n]+)", data_summary or "")
-    if not m:
-        return report_text
-    allowed = {x.strip() for x in m.group(1).split(",")}
+    if allowed_types is not None:
+        allowed = set(allowed_types)
+    else:
+        m = re.search(r"근본 대책 대상 유형: ([^/\n]+)", data_summary or "")
+        if not m:
+            return report_text
+        allowed = {x.strip() for x in m.group(1).split(",")}
     banned = [t for t in _MEASURE_TYPES if t not in allowed]
     if not banned:
         return report_text
@@ -153,6 +156,46 @@ def _drop_zero_type_measures(report_text: str, data_summary: str) -> str:
                 head, sep, body = line.partition(":") if ":" in line else ("", "", line)
                 segs = [s for s in re.split(r"[,;] (?=\S)", body) if not _starts_banned(s)]
                 line = (head + sep + ", ".join(segs)) if segs else line
+        out.append(line)
+    return "\n".join(out)
+
+
+def _strip_prompt_echo(report_text: str, guide_lines: list[str]) -> str:
+    """
+    소형 모델이 작성 지침 문장을 출력에 그대로 베끼는 문제 대응:
+    지침 문장(마침표 단위 12자 이상)이 출력에 그대로 있으면 지우고, 한 줄 안에서 같은 구절이 반복되면 한 번만 남김.
+    """
+    phrases = set()
+    for g in guide_lines:
+        g = re.sub(r"^\s*\d+\.\s*", "", g)
+        g = re.sub(r"^[^:]{2,30}:\s*", "", g)  # 앞의 '항목명:' 제거
+        # 문장·절 단위(마침표, 쉼표, 괄호)로 잘라 부분만 베낀 경우도 지움
+        for piece in re.split(r"(?<=[.다])\s+|[()]|,\s+", g):
+            piece = piece.strip(" .,")
+            for cand in (piece, re.sub(r"\s*\S*십시오$", "", piece)):  # '…쓰십시오'를 빼고 베낀 경우
+                if len(cand) >= 10:
+                    phrases.add(cand)
+    out = []
+    for line in report_text.splitlines():
+        for ph in sorted(phrases, key=len, reverse=True):
+            if ph in line:
+                line = line.replace(ph, "")
+        line = re.sub(r"\(\s*\)", "", line)
+        line = re.sub(r":\s*[.,]\s*", ": ", line)
+        # 같은 구절 반복 제거 ('A: 대책, A: 대책')
+        if ":" in line:
+            head, sep, body = line.partition(":")
+            segs, seen = [], set()
+            for s in re.split(r",\s+", body):
+                key = s.strip()
+                if key and key in seen:
+                    continue
+                seen.add(key)
+                segs.append(s)
+            line = head + sep + ", ".join(segs)
+        line = re.sub(r"[ \t]{2,}", " ", line).rstrip()
+        if re.fullmatch(r"\s*[-*]\s*", line):
+            continue
         out.append(line)
     return "\n".join(out)
 
@@ -223,7 +266,59 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
     is_tc = _is_tc_dataset(data_summary, question)
     has_color_cells = "셀 배경색(강조 표시) 위치 및 문맥별 실제 의미 분석" in data_summary
 
-    if is_tc:
+    facts = state.get("report_facts") or {}
+    use_fixed = bool(is_tc and facts.get("fixed_sections") and facts.get("issue_brief"))
+    guide_lines: list[str] = []
+
+    if use_fixed:
+        measure = list(facts.get("measure_types") or [])
+        zero = list(facts.get("zero_types") or [])
+        guide_lines = [
+            "1. [확정 사실]에 있는 컬럼명·TC ID·건수·비중(%)만 쓰고, 다른 숫자나 분류 이름은 지어내지 마십시오.",
+            f"2. 미기입·오기 의심 점검: 미기입이 많은 컬럼을 건수·비중과 함께 쓰고, 사내 기준 {defect_threshold}%를 넘었는지와 그 칸이 비면 TC 진행에 어떤 문제가 생기는지 설명하십시오.",
+            "3. TC 내용 품질 점검: 기대결과 누락 TC와 중복 의심 TC의 건수와 ID를 쓰십시오. 0건이면 0건이라고 쓰십시오. 중복은 확정하지 말고 검토 필요로 표현하십시오.",
+            "4. 검증 편중 및 예외 테스트 보완 관점: 시나리오 묶음의 큰 묶음과 작은 묶음을 근거로 편중 여부를 판단하고, 보강할 경계값·예외 테스트를 구체적인 기능 이름으로 제안하십시오.",
+            "5. 즉시 조치: [확정 사실]의 즉시 조치 대상을 담당 행동(무엇을 채우거나 고칠지)과 함께 쓰십시오.",
+            ("6. 근본 대책: " + ", ".join(measure) + " 유형만 '유형 → 재발 방지책' 형식으로 유형마다 서로 다른 대책 한 가지씩 쓰십시오."
+             + (f" {', '.join(zero)}은(는) 0건이므로 쓰지 마십시오." if zero else ""))
+            if measure else "6. 근본 대책: 문제 유형이 0건이므로 '현행 작성 품질 유지'라고 한 줄만 쓰십시오.",
+            "7. 마크다운 표(|), <br> 태그, 5번 이후 목차를 쓰지 마십시오. 건수는 '48건 (76.2%)'처럼 쓰십시오.",
+            "8. 이 작성 지침 문장을 출력에 옮겨 쓰지 마십시오. 각 굵은 항목명 뒤에는 이 데이터에 대한 분석 내용만 1~3문장으로 쓰십시오.",
+        ]
+        # [핵심 숫자] 줄의 '분류 분포 표'·'근본 대책 대상 유형'은 제어용 정보라 본문에 베끼지 않도록 프롬프트에서는 제거
+        summary_for_prompt = re.sub(r" / (?:분류 분포 표|근본 대책 대상 유형): [^/\n]*", "", data_summary)
+        guide_text = "\n".join(guide_lines)
+        prompt = f"""당신은 수석 QA 및 검증 데이터 분석 전문가입니다.
+리포트의 1번(현황)과 2번(분포)은 시스템이 이미 정확한 숫자로 작성했습니다. 당신은 3번과 4번 섹션만 작성하십시오.
+
+[참고 집계표 (근거 확인용)]
+{summary_for_prompt}
+
+[1차 분석 인사이트]
+{analysis_result}
+
+[사용자 질문]
+{question}
+
+{_threshold_rules(defect_threshold)}
+
+[확정 사실 — 숫자는 여기 있는 것만 사용]
+{facts["issue_brief"]}
+
+[작성 지침 — 출력에 옮겨 쓰지 말 것]
+{guide_text}
+
+[출력 형식 — 아래 제목과 굵은 항목명 그대로, 그 뒤에 내용만 작성]
+### 3. 데이터 품질 리스크 및 취약 구간 진단 (사내 기준 {defect_threshold}% 관점)
+- **미기입·오기 의심 점검**:
+- **TC 내용 품질 점검**:
+- **검증 편중 및 예외 테스트 보완 관점**:
+
+### 4. 실무 조치 제안 (시점별 로드맵 및 R&R)
+- **즉시 조치 (24시간 내 / QA·검증 엔지니어)**:
+- **근본 대책 (1개월 내 / 개발·품질관리 파트)**:
+"""
+    elif is_tc:
         color_instruction = (
             "- [셀 배경색 위치 및 문맥별 실제 의미 분석] 표의 내용을 바탕으로 색상이 강조된 이유를 설명하십시오."
             if has_color_cells
@@ -308,7 +403,14 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
             "llm_error": raw_report,
             "elapsed_time": round(prev_elapsed + elapsed, 2),
         }
-    if is_tc:
+    if use_fixed:
+        # 모델이 1·2번을 다시 썼으면 버리고 3번부터 사용, 코드가 쓴 1·2번을 앞에 붙임
+        m3 = re.search(r"^#*\s*3\.", raw_report, flags=re.MULTILINE)
+        body = raw_report[m3.start():] if m3 else raw_report
+        body = _strip_prompt_echo(body, guide_lines)
+        body = _drop_zero_type_measures(body, data_summary, allowed_types=facts.get("measure_types") or [])
+        raw_report = facts["fixed_sections"].rstrip() + "\n\n" + body.lstrip()
+    elif is_tc:
         raw_report = _drop_zero_type_measures(raw_report, data_summary)
     final_report = _ensure_complete_report(
         raw_report, verdict_banner=verdict_banner, is_tc=is_tc, has_color_cells=has_color_cells

@@ -10,6 +10,7 @@ class AgentState(TypedDict, total=False):
     report: str                     # 2단계 Reporter 노드 최종 마크다운 리포트
     elapsed_time: float             # 총 소요 시간(초)
     llm_error: str                  # LLM 호출 실패 시 실패 안내문 (정상이면 키 없음)
+    report_facts: dict[str, Any]    # TC 리포트 1·2번 섹션(코드 작성)과 3·4번용 확정 사실 (data_agent.report_facts)
     # ※ API 키·로컬 모델명은 state에 넣지 않음(결과/히스토리 JSON에 저장되는 것 방지).
     #   invoke(..., config={"configurable": {"api_keys": ..., "local_model": ...}})로 전달
 

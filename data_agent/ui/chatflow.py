@@ -36,6 +36,7 @@ def _llm_runtime_options() -> dict:
         "local_model": st.session_state.get("local_model_choice") or None,
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
+from data_agent.report_facts import build_report_facts
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
     parse_llm_check_output, parse_llm_verify_output,
@@ -1033,6 +1034,10 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             _stat_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
             stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _stat_tables.items())
             facts_now = key_issue_facts(_stat_tables)
+            try:  # 리포트 1·2번 섹션은 코드가 작성 (실패해도 기존 방식으로 진행)
+                report_facts_now = build_report_facts(_stat_tables, target_df, verdict_now, defect_threshold)
+            except Exception:
+                report_facts_now = {}
 
             compact_sample_str = _build_compact_sample_str(target_df, max_rows=5)
 
@@ -1070,6 +1075,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     "question": question,
                     "mode": m_code,
                     "data_summary": enhanced_data_info,
+                    "report_facts": report_facts_now,
                     "defect_threshold": defect_threshold,
                     "analysis_result": {},
                     "report": "",
@@ -1503,6 +1509,10 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
         _bench_tables = build_korean_stat_tables(target_df, aux_sheets=aux_sheets, threshold=defect_threshold)
         stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _bench_tables.items())
         facts_bench = key_issue_facts(_bench_tables)
+        try:
+            report_facts_bench = build_report_facts(_bench_tables, target_df, verdict_now, defect_threshold)
+        except Exception:
+            report_facts_bench = {}
 
         c_m1, c_m2 = st.columns([1.5, 2.5])
         with c_m1:
@@ -1548,6 +1558,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     "question": q_bench,
                     "mode": bench_model,
                     "data_summary": data_info_bench,
+                    "report_facts": report_facts_bench,
                     "defect_threshold": defect_threshold,
                     "analysis_result": {},
                     "report": "",
