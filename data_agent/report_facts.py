@@ -251,4 +251,6 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         "issue_brief": "\n".join(brief),
         "measure_types": measure,
         "zero_types": zero,
+        "blank_cols": [r["col"] for r in blank_cols[:3]],
+        "suspect_cols": [r["col"] for r in susp_cols[:3]],
     }

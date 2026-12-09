@@ -193,10 +193,60 @@ def _strip_prompt_echo(report_text: str, guide_lines: list[str]) -> str:
                 seen.add(key)
                 segs.append(s)
             line = head + sep + ", ".join(segs)
-        line = re.sub(r"[ \t]{2,}", " ", line).rstrip()
+        indent = re.match(r"^[ \t]*", line).group(0)  # 하위 목록 들여쓰기는 유지
+        line = indent + re.sub(r"[ \t]{2,}", " ", line[len(indent):]).rstrip()
         if re.fullmatch(r"\s*[-*]\s*", line):
             continue
         out.append(line)
+    return "\n".join(out)
+
+
+def measure_hints(facts: dict) -> dict:
+    """유형별 근본 대책 기본 방향 (프롬프트 참고용 + 모델이 모든 유형에 같은 문장을 쓴 경우 대체용)"""
+    blank = ", ".join(facts.get("blank_cols") or []) or "미기입 컬럼"
+    susp = ", ".join(facts.get("suspect_cols") or []) or "해당 컬럼"
+    return {
+        "미기입": f"TC 양식에서 {blank}을(를) 필수 칸으로 지정하고, 등록·리뷰 시 빈칸 검사를 거치도록 작성 가이드 정비",
+        "오기 의심": f"{susp}에 '-'·특수문자·한 글자 입력을 금지하는 작성 규칙을 가이드에 명시하고 리뷰 시 점검",
+        "기대결과 누락": "TC 리뷰 체크리스트에 '절차마다 기대결과가 있는지' 항목을 추가해 등록 전 확인",
+        "중복 의심": "신규 TC 등록 전 유사 TC 검색(이 도구의 중복 점검)을 거치고, 중복 확인 시 기존 TC로 통합",
+    }
+
+
+def _fix_repeated_section4(report_text: str, facts: dict) -> str:
+    """
+    4번 섹션 정리 (12/9 서버 실측 llama3.1):
+    - '즉시 조치' 아래에 같은 내용을 '즉시 조치:' 접두어만 붙여 두 번 쓰는 문제 -> 같은 내용 줄은 한 번만
+    - 근본 대책을 모든 유형에 똑같은 문장으로 쓰는 문제 -> 같은 문장이 2개 이상이면 유형별 기본 대책으로 대체
+    """
+    hints = measure_hints(facts)
+    lines = report_text.splitlines()
+    sec4 = next((i for i, l in enumerate(lines) if re.match(r"^#+\s*4\.", l.strip())), None)
+    if sec4 is None:
+        return report_text
+
+    def _content(line: str) -> str:
+        s = re.sub(r"^[\s\-*•]+", "", line)
+        s = re.sub(r"^\**[^:：]{1,20}\**\s*[:：]\s*", "", s)  # 앞의 '라벨:' 제거
+        return re.sub(r"[\s*]+", " ", s).strip(" .")
+
+    out, seen = lines[:sec4], set()
+    type_lines = {}
+    for line in lines[sec4:]:
+        c = _content(line)
+        m = re.match(r"^(\s*[-*•]\s*\**)(미기입|오기 의심|기대결과 누락|중복 의심)(\**\s*[:：→]\s*)(.*)$", line)
+        if not m and line.lstrip().startswith(("-", "*", "•")) and len(c) >= 8:
+            if c in seen:
+                continue
+            seen.add(c)
+        if m:
+            type_lines.setdefault(re.sub(r"\s+", " ", m.group(4)).strip(" ."), []).append(len(out))
+        out.append(line)
+    for text, idxs in type_lines.items():
+        if len(idxs) >= 2 and text:
+            for i in idxs:
+                m = re.match(r"^(\s*[-*•]\s*\**)(미기입|오기 의심|기대결과 누락|중복 의심)(\**\s*[:：→]\s*)", out[i])
+                out[i] = f"{m.group(1)}{m.group(2)}{m.group(3)}{hints[m.group(2)]}"
     return "\n".join(out)
 
 
@@ -278,8 +328,8 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
             f"2. 미기입·오기 의심 점검: 미기입이 많은 컬럼을 건수·비중과 함께 쓰고, 기준 초과 여부는 [확정 사실]의 '🚨 기준 초과'·'기준 이내' 표시를 컬럼마다 그대로 따르고(스스로 다시 판단 금지), 그 칸이 비면 TC 진행에 어떤 문제가 생기는지 설명하십시오.",
             "3. TC 내용 품질 점검: 기대결과 누락 TC와 중복 의심 TC의 건수와 ID를 쓰십시오. 0건이면 0건이라고 쓰십시오. 중복은 확정하지 말고 검토 필요로 표현하십시오.",
             "4. 검증 편중 및 예외 테스트 보완 관점: 시나리오 묶음의 큰 묶음과 작은 묶음을 근거로 편중 여부를 판단하고, 보강할 경계값·예외 테스트를 구체적인 기능 이름으로 제안하십시오.",
-            "5. 즉시 조치: [확정 사실]의 즉시 조치 대상을 담당 행동(무엇을 채우거나 고칠지)과 함께 쓰십시오.",
-            ("6. 근본 대책: " + ", ".join(measure) + " 유형만 '유형 → 재발 방지책' 형식으로 유형마다 서로 다른 대책 한 가지씩 쓰십시오. 대책은 TC 양식의 필수 칸 지정, 작성 가이드, 리뷰 체크리스트, 등록 전 유사 TC 검색처럼 사람이 실행할 수 있는 방법으로 쓰고, 다른 유형(예: 오기 의심)으로 처리한다는 식으로 쓰지 마십시오."
+            "5. 즉시 조치: [확정 사실]의 즉시 조치 대상을 담당 행동(무엇을 채우거나 고칠지)과 함께 한 번만 쓰십시오. 같은 내용을 두 줄로 반복하지 마십시오.",
+            ("6. 근본 대책: " + ", ".join(measure) + " 유형만 '유형 → 재발 방지책' 형식으로 유형마다 서로 다른 대책 한 가지씩 쓰십시오. 유형마다 [근본 대책 참고 방향]의 해당 줄을 따르고, 여러 유형에 같은 문장을 쓰지 마십시오."
              + (f" {', '.join(zero)}은(는) 0건이므로 쓰지 마십시오." if zero else ""))
             if measure else "6. 근본 대책: 문제 유형이 0건이므로 '현행 작성 품질 유지'라고 한 줄만 쓰십시오.",
             "7. 마크다운 표(|), <br> 태그, 5번 이후 목차를 쓰지 마십시오. 건수는 '48건 (76.2%)'처럼 쓰십시오.",
@@ -288,6 +338,8 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         # [핵심 숫자] 줄의 '분류 분포 표'·'근본 대책 대상 유형'은 제어용 정보라 본문에 베끼지 않도록 프롬프트에서는 제거
         summary_for_prompt = re.sub(r" / (?:분류 분포 표|근본 대책 대상 유형): [^/\n]*", "", data_summary)
         guide_text = "\n".join(guide_lines)
+        _hints = measure_hints(facts)
+        hint_text = "\n".join(f"- {k} → {_hints[k]}" for k in measure) or "- (대상 유형 없음)"
         prompt = f"""당신은 수석 QA 및 검증 데이터 분석 전문가입니다.
 리포트의 1번(현황)과 2번(분포)은 시스템이 이미 정확한 숫자로 작성했습니다. 당신은 3번과 4번 섹션만 작성하십시오.
 
@@ -307,6 +359,9 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
 
 [작성 지침 — 출력에 옮겨 쓰지 말 것]
 {guide_text}
+
+[근본 대책 참고 방향 — 유형마다 이 방향을 이 데이터에 맞게 다듬어 쓰십시오]
+{hint_text}
 
 [출력 형식 — 아래 제목과 굵은 항목명 그대로, 그 뒤에 내용만 작성]
 ### 3. 데이터 품질 리스크 및 취약 구간 진단 (사내 기준 {defect_threshold}% 관점)
@@ -409,6 +464,7 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         body = raw_report[m3.start():] if m3 else raw_report
         body = _strip_prompt_echo(body, guide_lines)
         body = _drop_zero_type_measures(body, data_summary, allowed_types=facts.get("measure_types") or [])
+        body = _fix_repeated_section4(body, facts)
         raw_report = facts["fixed_sections"].rstrip() + "\n\n" + body.lstrip()
     elif is_tc:
         raw_report = _drop_zero_type_measures(raw_report, data_summary)
