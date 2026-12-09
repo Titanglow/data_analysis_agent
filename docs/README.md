@@ -93,7 +93,13 @@ history_real / history_sample
 - 분석 이력(JSON)만 팀 공용으로 공유되며, 동시 저장 시에도 깨지지 않도록 잠금과 원자적 쓰기를 적용했습니다.
 - SQL 편집기는 읽기 전용이라 DELETE/UPDATE 등은 실행되지 않습니다.
 
-## ⚙️ 4. 환경 변수 (.env, 모두 선택)
+## ▶️ 4. 실행 방법
+- 내 PC(Windows): `run.bat` 더블클릭
+- 서버 PC(Linux): `bash run_server.sh` (tmux 세션 `agent`에서 실행, MobaXterm을 닫아도 유지)
+  - 코드 업데이트 후: `git pull origin main` → `bash run_server.sh restart`
+  - 로그 보기: `tmux attach -t agent` (빠져나오기: Ctrl+B 다음 D) / 종료: `bash run_server.sh stop`
+
+## ⚙️ 5. 환경 변수 (.env, 모두 선택)
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 서버 주소 |
@@ -104,7 +110,7 @@ history_real / history_sample
 | `GROQ_API_KEY` / `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`) | 없음 | 클라우드 비교용 (사이드바 입력으로도 가능) |
 | `ADMIN_PASSWORD` | `2015` | 관리자 모드 비밀번호 |
 
-## 📁 5. 프로젝트 주요 폴더 및 파일
+## 📁 6. 프로젝트 주요 폴더 및 파일
 - `app.py`: Streamlit 메인 UI (파이프라인 통제, RAG, 팝업 채팅, 히스토리 관리)
 - `data_agent/`: LangGraph 그래프·노드, LLM 라우터, 데이터 로더, 집계/보고서(`excel_exporter.py`), UI 모듈
 - `.session_db/`: 접속자별 SQLite DB (자동 생성·자동 정리, Git 제외)

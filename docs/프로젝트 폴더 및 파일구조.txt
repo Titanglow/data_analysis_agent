@@ -3,7 +3,8 @@
 📦 data_analysis_agent
  ├── app.py                      # 메인 UI (업로드·세션 DB·기준값 슬라이더, RAG 업로더, 멀티 AI 비교, 📜북마크 저장/복원, ⚙️관리자 대량삭제)
  ├── main.py                     # CLI 터미널 실행 진입점
- ├── run.bat                     # 윈도우 실행 배치 파일
+ ├── run.bat                     # 윈도우(내 PC) 실행 배치 파일
+ ├── run_server.sh               # 서버 PC(Linux) 실행 스크립트 (tmux 세션 agent: start/restart/stop/status)
  ├── requirements.txt            # 파이썬 의존성 패키지 목록
  ├── .env.example                # 환경변수 템플릿 (API Key, ADMIN_PASSWORD, Ollama 설정)
  ├── .env                        # 실제 키/설정 (Git 제외, 직접 생성)
