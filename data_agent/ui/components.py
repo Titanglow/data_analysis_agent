@@ -44,23 +44,23 @@ def build_pipeline_status_html(
     has_excel_pkg = has_analysis and any(bool(v.get("excel_bytes")) for v in saved_results.values())
 
     steps_cfg = [
-        (1, "1. 문서·시트·양식 스캔", "done" if has_file else "wait", "다중 파일·시트 검증 완료" if has_file else "파일 업로드 대기"),
-        (2, "2. SQLite DB·정밀 집계", "done" if has_query_df else "wait", "조회 데이터 집계 완료" if has_query_df else "데이터 집계 대기"),
+        (1, "1. 파일 읽기", "done" if has_file else "wait", "파일·시트 읽기 완료" if has_file else "파일 올리기 대기"),
+        (2, "2. 데이터 집계", "done" if has_query_df else "wait", "건수·비율 계산 완료" if has_query_df else "데이터 집계 대기"),
         (
             3,
-            "3. 3대 AI 병렬 추론",
+            "3. AI 분석",
             "running" if running_stage == 3 else ("done" if (has_analysis or running_stage > 3) else "wait"),
-            running_msg if running_stage == 3 else (f"{len(saved_results)}개 모델 추론 완료" if has_analysis else "분석 실행 대기"),
+            running_msg if running_stage == 3 else (f"AI {len(saved_results)}개 분석 완료" if has_analysis else "분석 시작 대기"),
         ),
         (
             4,
-            "4. 리포트 품질 검증·보정",
+            "4. 리포트 숫자 확인",
             "running" if running_stage == 4 else ("done" if has_verified_report else "wait"),
-            "수치·기준값 실시간 검증 중..." if running_stage == 4 else ("수치·기준값 정제 완료" if has_verified_report else "리포트 검증 대기"),
+            "숫자·기준값 확인 중..." if running_stage == 4 else ("숫자·기준값 확인 완료" if has_verified_report else "확인 대기"),
         ),
         (
             5,
-            "5. 엑셀·워드 패키징 완료",
+            "5. 엑셀·워드 만들기",
             "running" if running_stage == 4 else ("done" if has_excel_pkg else "wait"),
             "엑셀·워드 문서 생성 중..." if running_stage == 4 else ("엑셀(.xlsx)·워드(.docx) 완료" if has_excel_pkg else "문서 생성 대기"),
         ),
@@ -89,7 +89,7 @@ def build_pipeline_status_html(
     return (
         '<div style="margin: 4px 0 14px 0;">'
         f'<div style="font-size:0.92rem; font-weight:700; color:{header_col}; margin-bottom:8px;">'
-        '⚡ 실시간 파이프라인 가동현황</div>'
+        '⚡ 진행 상황</div>'
         f'<div style="display:flex; gap:10px; flex-wrap:wrap;">{"".join(cards_html)}</div>'
         '</div>'
     )

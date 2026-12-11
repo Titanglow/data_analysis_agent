@@ -176,12 +176,11 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         verdict_txt = f"✅ 모든 컬럼이 기준 {threshold}% 이내"
 
     s1 = [
-        f"### 1. 전체 검증 데이터 요약 및 사내 기준({threshold}%) 판정 현황",
+        f"### 1. 전체 데이터 현황 (사내 기준 {threshold}%)",
         f"- **전체 조회 건수**: {total}건{sheet_txt}",
         f"- **주요 컬럼 구성**: {cols_txt}",
-        f"- **사내 기준 판정**: {verdict_txt}",
         f"- **미기입(공란)**: {blank_txt}",
-        f"- **오기 의심('-'·특수문자·한 글자)**: {susp_txt}",
+        f"- **잘못 적힌 값(오기 의심: '-'·특수문자·한 글자)**: {susp_txt}",
     ]
     if result_txt:
         s1.append(f"- **결과(판정) 상태**: {result_txt}")
@@ -189,7 +188,7 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         s1.append(f"- **N/A 기재**: {na_total}건 (의도적 기재로 결함 아님)")
 
     # ---- 2번 섹션
-    s2 = ["", "### 2. 실제 분류 컬럼별 분포 & 주요 시나리오 그룹핑 심층 분석"]
+    s2 = ["", "### 2. 항목별 분포와 비슷한 TC 묶음"]
     dist = _distribution_lines(tables, threshold)
     if dist:
         s2.append("- **분류 컬럼별 분포**:")
@@ -199,7 +198,7 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
     g_col, g_df = _scenario_groups(tables)
     group_brief = ""
     if g_df is not None:
-        s2.append(f"- **시나리오 그룹핑 ({g_col} 키워드 기준 상위 묶음)**:")
+        s2.append(f"- **비슷한 TC 묶음 ({g_col} 낱말 기준 상위 묶음)**:")
         for _, r in g_df.head(5).iterrows():
             s2.append(f"  - {_clean_group(r['주제/분류 그룹'])} {int(r['건수'])}건 ({float(r['비중(%)']):.1f}%): "
                       f"예) {_first_items(r.get('포함된 상세 항목', ''))}")

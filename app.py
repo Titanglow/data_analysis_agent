@@ -43,8 +43,11 @@ from data_agent.ui.chatflow import (
     HISTORY_FILE_PATH_SAMPLE,
     render_visualization_fragment,
     render_agent_analysis_section,
-    render_advanced_extensions_hub
+    render_advanced_extensions_hub,
+    _stat_tables_cached,
 )
+from data_agent.ui.glance import render_glance, render_reading_guide, render_sample_card, TERM_HELP
+from data_agent.summary import build_glance
 
 from data_agent.config import (
     PRIMARY_COLOR,
@@ -387,8 +390,8 @@ with up_col2:
         reset_all_inputs_and_files()
         st.rerun()
 
-with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 폴더 내 샘플 자동 로드)", expanded=False):
-    st.markdown("`sample_file` 폴더에 있는 `sample_`로 시작하는 진짜 엑셀(.xlsx)이나 규정서(.docx/.hwp)를 자동으로 불러옵니다.")
+with st.expander("💡 샘플 데이터로 먼저 체험해 보기 (파일 없이 바로 시작)", expanded=False):
+    st.markdown("`sample_file` 폴더의 예제 파일을 불러옵니다. 파일을 고르면 어떤 데이터인지 아래에 설명이 나옵니다.")
 
     sample_dir = Path("sample_file")
     sample_files_in_dir = []
@@ -415,6 +418,9 @@ with st.expander("💡 1초 만에 AI 에이전트 체험해보기 (sample_file 
                 st.session_state["history_view_mode"] = False
                 st.session_state["selected_sample_data_file"] = str(sample_dir / selected_sample)
                 st.rerun()
+
+        # 피드백 반영: 샘플을 고르면 무슨 데이터인지·무엇을 확인할 수 있는지·추천 질문을 바로 보여 줌
+        render_sample_card(selected_sample)
 
         if st.session_state.get("use_sample_data") and st.session_state.get("selected_sample_data_file"):
             st.success(f"✅ `{Path(st.session_state['selected_sample_data_file']).name}` 데이터가 성공적으로 로드되었습니다! (하단 분석 버튼을 눌러 테스트해보세요)")
@@ -661,6 +667,7 @@ with st.sidebar:
                         st.session_state["last_aux_sheets"] = res_aux
                         st.session_state["saved_results"] = chosen["results"]
                         st.session_state["pipeline_logs"] = chosen.get("logs", [])
+                        st.session_state["last_filter_text"] = chosen.get("filter", "")
 
                         st.session_state["bookmark_folder_name"] = chosen["folder"]
                         st.session_state["use_sample_data"] = is_sample
@@ -697,7 +704,7 @@ with st.sidebar:
 
     if run_type == "다중 모델 동시 비교 (PoC)":
         selected_models = st.multiselect(
-            "비교하실 AI 모델(들)을 선택하세요! (병렬 동시 실행)",
+            "비교할 AI 모델을 고르세요 (여러 개를 동시에 실행)",
             options=list(MODEL_LABELS.keys()),
             default=["local_ollama"],
             format_func=lambda x: MODEL_LABELS[x]
@@ -746,7 +753,7 @@ with st.sidebar:
         value=float(DEFAULT_DEFECT_THRESHOLD) if _is_mfg_data else 50.0,
         step=0.5,
         key=f"defect_threshold_{'mfg' if _is_mfg_data else 'general'}",
-        help="불량률·미기입률·미실행/FAIL 비율 같은 '문제 비율'의 허용 상한입니다. 이 값을 넘는 항목만 🚨로 판정합니다.",
+        help=TERM_HELP["기준값"],
     )
 
     fail_rate_val = 0.0
@@ -773,13 +780,13 @@ with st.sidebar:
 
     st.caption(
         f"현재 기준: **{defect_threshold}%** "
-        f"(바꾸면 상단 판정 배너·통계표·엑셀/워드 `자동 판정 요약`이 즉시 **{defect_threshold}%** 기준으로 변경됩니다)"
+        f"(바꾸면 맨 위 '한눈에 보기'·통계표·엑셀/워드 요약이 바로 **{defect_threshold}%** 기준으로 바뀝니다)"
     )
     st.divider()
 
-    st.subheader("📚 사내 지식 문서 (RAG) 연동")
+    st.subheader("📚 사내 규정 참고 (선택)")
     rag_files = st.file_uploader(
-        "리포트 작성 시 참고할 사내 규정서, 과거 회의록(Word, TXT, HWP)을 올려주세요.",
+        "AI가 리포트를 쓸 때 참고할 사내 규정서·회의록(Word, TXT, HWP)을 올려 주세요.",
         type=["docx", "txt", "hwp"],
         accept_multiple_files=True,
         key="rag_uploader"
@@ -796,10 +803,10 @@ with st.sidebar:
             if sample_rag_docs:
                 fake_rag_files = [FakeUploadedFile(p) for p in sample_rag_docs]
                 rag_knowledge_text = extract_knowledge_text(fake_rag_files)
-                st.success(f"✅ [샘플 모드] `sample_file` 폴더 내 샘플 지식 문서 {len(sample_rag_docs)}개 자동 주입 완료")
+                st.success(f"✅ [샘플 모드] 샘플 참고 문서 {len(sample_rag_docs)}개를 AI가 함께 읽습니다")
     elif rag_files:
         rag_knowledge_text = extract_knowledge_text(rag_files)
-        st.success(f"✅ {len(rag_files)}개의 사내 지식 문서 내용 주입 대기 중")
+        st.success(f"✅ 참고 문서 {len(rag_files)}개를 AI가 함께 읽습니다")
 
     st.divider()
     ollama_models = _cached_ollama_models()
@@ -845,15 +852,41 @@ else:
         unsafe_allow_html=True,
     )
 
+    # 피드백 반영: 판정은 '한눈에 보기' 한 곳에서만 보여 줌 (요약 > 주요 문제 > 개선할 부분)
+    # 분석 전에는 원본 데이터 숫자로, 분석 후에는 분석한 데이터 + AI 리포트 4번 즉시 조치로 채움
+    _saved_res = st.session_state.get("saved_results") or {}
+    _glance_df = st.session_state.get("last_analyzed_df") if _saved_res else None
+    if _glance_df is None or len(_glance_df) == 0:
+        _glance_df, _glance_report, _meta = raw_df, "", "아직 AI 분석 전입니다. 숫자는 올린 데이터 전체 기준입니다."
+    else:
+        _first = next(iter(_saved_res.values()))
+        _glance_report = _first.get("report", "")
+        _meta = (
+            f"분석 일시 {_first.get('analyzed_at', '-')} · 분석한 데이터 {len(_glance_df):,}건"
+            f" · 조회 조건: {st.session_state.get('last_filter_text') or '전체'}"
+            f" · 모델: {', '.join(MODEL_LABELS.get(m, m) for m in _saved_res)}"
+        )
+    try:
+        _glance = build_glance(
+            _glance_df, defect_threshold, _glance_report,
+            tables=_stat_tables_cached(_glance_df, aux_sheets, defect_threshold),
+        )
+        render_glance(_glance, meta=_meta, is_dark=st.session_state.get("ui_dark_mode", False))
+    except Exception as _e:
+        # 요약 계산이 실패해도 화면 전체가 멈추지 않도록 예전 판정 배너로 대신 표시
+        st.caption(f"요약을 만들지 못해 기본 판정으로 표시합니다 ({type(_e).__name__})")
+        st.warning(evaluate_threshold_verdict(raw_df, threshold=defect_threshold))
+
+    render_reading_guide(expanded=bool(st.session_state.get("use_sample_data")))
+    render_validation_banner(raw_df, threshold=defect_threshold, show_verdict=False)
+
     if st.session_state.get("pipeline_logs"):
-        with st.expander("📋 파이프라인 단계별 상세 실행 로그 보기 (클릭)", expanded=False):
+        with st.expander("📋 단계별 진행 기록 보기", expanded=False):
             for log_line in st.session_state["pipeline_logs"]:
                 st.markdown(f"- {log_line}")
 
-    render_validation_banner(raw_df, threshold=defect_threshold)
-
-    st.subheader("1️⃣ 자연어 기반 데이터 수집 및 SQLite DB 자동 조회")
-    tab_nl, tab_kw, tab_sql = st.tabs(["🤖 자연어 → SQL 자동 변환", "🔍 키워드 조합 필터", "🗄️ 수동 SQL 편집기 (.db / .sql 추출)"])
+    st.subheader("1️⃣ 데이터 조회 (원하는 데이터만 골라서 보기)")
+    tab_nl, tab_kw, tab_sql = st.tabs(["🤖 말로 조회하기", "🔍 키워드로 거르기", "🗄️ SQL 직접 입력 (고급)"])
 
     active_filter_text = ""
 
@@ -907,7 +940,7 @@ else:
             with dl_c1:
                 with open(active_db_path, "rb") as f:
                     st.download_button(
-                        label="💾 SQLite DB 바이너리 파일 (.db) 다운로드",
+                        label="💾 데이터베이스 파일 (.db) 다운로드",
                         data=f,
                         file_name=_active_db_download_name(),
                         mime="application/octet-stream",

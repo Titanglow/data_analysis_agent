@@ -37,6 +37,7 @@ def _llm_runtime_options() -> dict:
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
 from data_agent.report_facts import build_report_facts
+from data_agent.summary import strip_verdict_banner
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
     parse_llm_check_output, parse_llm_verify_output,
@@ -625,7 +626,7 @@ def _execute_chat_turn(
     )
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
-    rag_badge = " + 📚 RAG 사내 지식 연동" if rag_knowledge_text else ""
+    rag_badge = " + 📚 사내 규정 참고" if rag_knowledge_text else ""
     final_ans = f"**{model_short}** (`{ans_el}초` · 조회범위: `전체 {len(target_df)}건 전수 확인`{rag_badge})\n\n{ans_text}"
 
     st.session_state["chat_history"].append({
@@ -657,7 +658,7 @@ def render_chat_messenger_ui(
     with top_c1:
         mem_badge = "✅ 3번 리포트 + 미기입 TC ID 전수 명단 연동됨" if has_prev_rep else "📊 전수 데이터·미기입 ID 명단 연동됨"
         if rag_knowledge_text:
-            mem_badge += " + 📚 RAG 사내 지식 연동"
+            mem_badge += " + 📚 사내 규정 참고"
 
         st.markdown(
             f'<div style="background:#ecfdf5; border:1px solid #10b981; border-radius:8px; padding:8px 12px; font-size:0.82rem; color:#065f46; font-weight:600;">'
@@ -824,12 +825,12 @@ def render_visualization_fragment(
         aux_sheets: dict[str, pd.DataFrame],
         defect_threshold: float,
 ):
-    st.subheader("2️⃣ 조회된 데이터 다차원 시각화 & 한글 기초통계 집계")
+    st.subheader("2️⃣ 차트와 통계표 (숫자 근거 보기)")
     v_tab1, v_tab2, v_tab3, v_tab4 = st.tabs([
-        "🎯 핵심 다차원 대시보드 (TOP 순위·시나리오 그룹핑·사내 기준선 자동 연동)",
-        "🛠️ 자유 조합 커스텀 차트 (모든 엑셀/CSV/문서 범용)",
-        f"📋 한글 기초통계 & 미기입 TC ID 전수 명단 (기준 {defect_threshold}%)",
-        "🧪 TC 내용 품질 점검",
+        "🎯 핵심 차트 (많은 순위·묶음·기준선)",
+        "🛠️ 직접 골라 만드는 차트",
+        f"📋 통계표 & 빈칸 TC ID 명단 (기준 {defect_threshold}%)",
+        "🧪 TC 내용 점검 (기대결과 누락·중복)",
     ])
 
     with v_tab1:
@@ -979,7 +980,7 @@ def render_tc_quality_tab(target_df: pd.DataFrame, aux_sheets, defect_threshold:
 
 
 def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models, active_filter_text, aux_sheets, defect_threshold, pipeline_slot, rag_knowledge_text):
-    st.subheader("3️⃣ AI 비서 맞춤 질문 & 에이전트 동시 비교 분석 (Groq vs Gemini vs Ollama 정밀 모드)")
+    st.subheader("3️⃣ AI 분석 리포트 만들기 (여러 모델 비교 가능)")
 
     auto_assistant_q = generate_smart_assistant_question(
         target_df, raw_df, active_filter_text, threshold=defect_threshold
@@ -1006,9 +1007,9 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
 
     btn_c1, btn_c2 = st.columns([3, 1])
     with btn_c1:
-        btn_label = "🚀 에이전트 정밀 분석 실행 (선택 모델 동시 병렬 실행)"
+        btn_label = "🚀 AI 분석 시작 (고른 모델을 동시에 실행)"
         if rag_knowledge_text:
-            btn_label = "🚀 에이전트 정밀 분석 실행 (📚 사내 규정 RAG 지식 주입됨)"
+            btn_label = "🚀 AI 분석 시작 (📚 사내 규정 참고)"
 
         bm_col1, bm_col2 = st.columns([2.5, 1])
         with bm_col1:
@@ -1089,7 +1090,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     has_query_df=True,
                     saved_results={},
                     running_stage=3,
-                    running_msg=f"⚡ {len(selected_models)}개 AI 모델 병렬 분석 중...",
+                    running_msg=f"⚡ AI {len(selected_models)}개 분석 중...",
                 ),
                 unsafe_allow_html=True,
             )
@@ -1120,13 +1121,13 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             new_results = {}
             logs = [
                 f"**[1~2단계 완료]** 총 `{len(target_df):,}건` 전수 로드 및 미기입 ID 명단 집계 완료 (분석 일시: `{analyzed_at_now}`, 기준값: `{defect_threshold}%`)",
-                f"**[3단계 가동]** 선택 모델 `{len(selected_models)}개` 병렬 추론 시작",
+                f"**[3단계 시작]** AI `{len(selected_models)}개`로 분석 시작",
             ]
 
             if rag_knowledge_text:
-                logs.append(f"**[RAG 연동]** 업로드된 사내 규정/회의록 지식 문서 성공적으로 읽기 완료, 에이전트에 지식 주입됨.")
+                logs.append(f"**[사내 규정 참고]** 올린 규정·회의록 문서를 읽어 AI에 함께 전달함.")
 
-            status_box = st.status("⚡ 선택한 AI 모델(정밀 모드)들을 동시에 병렬 실행하고 있습니다...", expanded=True)
+            status_box = st.status("⚡ 고른 AI 모델로 분석하고 있습니다...", expanded=True)
 
             llm_opts = _llm_runtime_options()  # 메인 스레드에서 미리 읽어 작업 스레드에 전달
 
@@ -1178,7 +1179,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         logs.append(msg)
                         continue
                     new_results[m_done] = res_done
-                    msg = f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 추론 · 양식 검증 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
+                    msg = f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 분석 · 숫자 확인 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
                     status_box.write(msg)
                     logs.append(msg)
                     pipeline_slot.markdown(
@@ -1205,7 +1206,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                 st.error("모든 모델 실행이 실패하여 결과와 북마크를 저장하지 않았습니다.")
                 return
 
-            logs.append(f"**[4단계 완료]** 사내 기준(`{defect_threshold}%`) 자동 판정 배너 적용 및 샘플 나열 방지 정제 완료")
+            logs.append(f"**[4단계 완료]** 기준(`{defect_threshold}%`) 대비 숫자 확인 및 리포트 정리 완료")
             logs.append("**[5단계 완료]** 통합 엑셀(`.xlsx`) 및 페이지 분리형 워드(`.docx`) 보고서 패키징 완료")
             if failed_models:
                 status_box.update(
@@ -1213,13 +1214,14 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     state="error", expanded=True,
                 )
             else:
-                status_box.update(label="🎉 1~5단계 전 파이프라인 가동 및 정밀 분석 완료!", state="complete", expanded=False)
+                status_box.update(label="🎉 분석 완료! 맨 위 '한눈에 보기'를 확인하세요.", state="complete", expanded=False)
 
             st.session_state["saved_results"] = new_results
             st.session_state["last_analyzed_df"] = target_df
             st.session_state["last_summary_df"] = summary_df
             st.session_state["last_aux_sheets"] = aux_sheets
             st.session_state["pipeline_logs"] = logs
+            st.session_state["last_filter_text"] = active_filter_text
 
             current_file_name = st.session_state.get("current_file_sig", "분석데이터_0").rsplit("_", 1)[0]
 
@@ -1247,24 +1249,23 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
         popup_df = st.session_state.get("last_analyzed_df") if st.session_state.get("last_analyzed_df") is not None else target_df
         popup_summary_df = st.session_state.get("last_summary_df") if st.session_state.get("last_summary_df") is not None else summary_df
         saved_aux = st.session_state.get("last_aux_sheets", aux_sheets)
-        live_verdict = evaluate_threshold_verdict(popup_df, threshold=defect_threshold)
-
-        st.markdown(f"##### ⚖️ AI 모델별 성능 및 사내 기준(`{defect_threshold}%`) 자동 판정 비교")
-        matrix_rows = []
-        for m_code in display_models:
-            r_item = saved[m_code]
-            matrix_rows.append({
-                "분석 일시": r_item.get("analyzed_at", "-"),
-                "AI 모델": MODEL_LABELS.get(m_code, m_code),
-                "소요 시간": f"{r_item['elapsed_time']} 초",
-                f"자동 판정 요약 (기준 {defect_threshold}%)": live_verdict,
-            })
+        # 피드백 반영: 판정 문구는 맨 위 '한눈에 보기'에만 두고, 여기서는 반복하지 않음
+        st.success("✅ 분석이 끝났습니다. 핵심 내용은 **맨 위 '📌 한눈에 보기'** 에 정리되어 있고, 아래는 자세한 내용입니다.")
 
         def color_models_green(val):
             return "color: #059669; font-weight: bold;" if isinstance(val, str) and ("Groq" in val or "Ollama" in val or "Gemini" in val) else ""
 
-        # PyArrow 에러 방지를 위해 astype(str) 처리
-        st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), width="stretch", hide_index=True)
+        with st.expander(f"⏱️ 모델별 분석 시간 비교 ({len(display_models)}개 모델)", expanded=False):
+            matrix_rows = []
+            for m_code in display_models:
+                r_item = saved[m_code]
+                matrix_rows.append({
+                    "분석 일시": r_item.get("analyzed_at", "-"),
+                    "AI 모델": MODEL_LABELS.get(m_code, m_code),
+                    "소요 시간": f"{r_item['elapsed_time']} 초",
+                })
+            # PyArrow 에러 방지를 위해 astype(str) 처리
+            st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), width="stretch", hide_index=True)
 
         need_rebuild = any("excel_bytes" not in saved[m] for m in display_models)
         if need_rebuild:
@@ -1300,7 +1301,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
 
         top_c1, top_c2, top_c3 = st.columns([1.4, 1.3, 1.3])
         with top_c1:
-            st.caption("👆 **[종합 추출] 선택된 모든 모델의 결과를 하나의 엑셀 / 워드(쪽 나누기 적용) 파일로 한 번에 다운로드합니다.**")
+            st.caption("👉 **모든 모델 결과를 엑셀 / 워드 한 파일로 받기** (첫 장에 '한눈에 보기' 요약이 들어 있습니다)")
         with top_c2:
             st.download_button(
                 label="📚 전체 모델 비교 마스터 엑셀 다운로드 (.xlsx)",
@@ -1325,20 +1326,16 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
         for idx, m_code in enumerate(display_models):
             res_item = saved[m_code]
             with cols[idx]:
-                if st.button(f"📊 {MODEL_LABELS.get(m_code, m_code)}\n(클릭 시 시각화 팝업 열기 🔍)", key=f"title_btn_{m_code}", width="stretch"):
+                if st.button(f"📊 {MODEL_LABELS.get(m_code, m_code)}\n(누르면 차트 창이 열립니다 🔍)", key=f"title_btn_{m_code}", width="stretch"):
                     show_model_visual_popup(m_code, res_item, popup_df, defect_threshold)
 
                 st.info(
                     f"🕒 분석 일시: **{res_item.get('analyzed_at', '-')}** | "
                     f"⏱️ 소요 시간: **{res_item['elapsed_time']}초**"
                 )
-                updated_report = re.sub(
-                    r"^>\s*\*\*.*?\*\*\n\n",
-                    f"> **{live_verdict}**\n\n",
-                    res_item["report"],
-                    count=1,
-                )
-                st.markdown(updated_report)
+                # 판정 배너(> **…**)는 맨 위 '한눈에 보기'와 겹치므로 떼고, 리포트 원문은 접어서 보여 줌
+                with st.expander("📄 AI 리포트 전문 (자세히 보기)", expanded=False):
+                    st.markdown(strip_verdict_banner(res_item["report"]))
 
                 dl_b1, dl_b2 = st.columns(2)
                 with dl_b1:
@@ -1512,7 +1509,7 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
 
 def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text):
-    st.subheader("4️⃣ 대화형 후속 질문 채팅방 (Chatflow) & 3회 반복 일관성 상세 검증기")
+    st.subheader("4️⃣ 추가 질문하기 & 답변이 매번 같은지 확인")
 
     tab_a, tab_c = st.tabs([
         "💬 [기능 A] 대화형 후속 질문 채팅방 (팝업창 모드 시 1·2·3번 자유 스크롤 지원)",

@@ -80,28 +80,30 @@ def validate_uploaded_dataframe(df: pd.DataFrame) -> dict:
     }
 
 
-def render_validation_banner(df: pd.DataFrame, threshold: float = 1.5):
+def render_validation_banner(df: pd.DataFrame, threshold: float = 1.5, show_verdict: bool = True):
     val_res = validate_uploaded_dataframe(df)
     if val_res["status"] == "empty":
         return
 
-    verdict_str = evaluate_threshold_verdict(df, threshold=threshold)
-    if "확인 필요" in verdict_str:
-        st.warning(f"**{verdict_str}**")
-    else:
-        st.success(f"**{verdict_str}**")
+    # show_verdict=False: 판정은 맨 위 '한눈에 보기'에서 한 번만 보여 주므로 여기서는 생략 (피드백: 같은 판정이 4번 반복됨)
+    if show_verdict:
+        verdict_str = evaluate_threshold_verdict(df, threshold=threshold)
+        if "확인 필요" in verdict_str:
+            st.warning(f"**{verdict_str}**")
+        else:
+            st.success(f"**{verdict_str}**")
 
     with st.expander(
-        f"🛡️ [양식 자동 검증 완료] 유형: {val_res['domain_type']} | "
-        f"데이터 충실도(작성률): {val_res['fill_rate']}% | "
-        f"비교 유효 차원: {len(val_res['informative_cols'])}개 컬럼 (상세 보기)",
+        f"🛡️ 파일 양식 확인: {val_res['domain_type']} · "
+        f"칸이 채워진 비율 {val_res['fill_rate']}% · "
+        f"비교에 쓸 수 있는 칸 {len(val_res['informative_cols'])}개 (자세히 보기)",
         expanded=False,
     ):
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("감지된 문서 양식", val_res["domain_type"])
         c2.metric("전체 셀 작성률", f"{val_res['fill_rate']} %")
-        c3.metric("시각화 적합 분류 열", f"{len(val_res['informative_cols'])} 개")
-        c4.metric("색상강조 / 중복ID", f"{val_res['color_cnt']}건 / {val_res['dup_id_cnt']}건")
+        c3.metric("차트로 나눠 볼 칸", f"{len(val_res['informative_cols'])} 개")
+        c4.metric("색칠된 칸 / 겹치는 ID", f"{val_res['color_cnt']}건 / {val_res['dup_id_cnt']}건")
 
         if val_res["informative_cols"]:
             st.caption(f"✅ **자동 감지된 핵심 비교 컬럼:** `{', '.join(val_res['informative_cols'][:8])}`")

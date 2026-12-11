@@ -892,6 +892,29 @@ def _write_stat_tables_and_chart_to_sheet(
             ws.add_chart(chart, "I2")
 
 
+def _glance_rows(df: pd.DataFrame, threshold: float, report: str) -> list[dict]:
+    """엑셀 첫 시트용 '한눈에 보기' (화면 맨 위 요약과 같은 내용)"""
+    from data_agent.summary import build_glance, glance_to_lines  # 지연 import (순환 방지)
+
+    try:
+        g = build_glance(df, threshold, report or "")
+    except Exception as e:
+        return [{"구분": "① 분석 결과 요약", "내용": f"요약을 만들지 못했습니다 ({type(e).__name__})"}]
+    rows = []
+    for title, lines in glance_to_lines(g):
+        for i, line in enumerate(lines):
+            rows.append({"구분": title if i == 0 else "", "내용": line if title.startswith("①") else f"{i + 1}. {line}"})
+    return rows
+
+
+def _write_glance_sheet(writer, df: pd.DataFrame, threshold: float, report: str, sheet_name: str = "0_한눈에보기") -> None:
+    pd.DataFrame(_glance_rows(df, threshold, report)).to_excel(writer, index=False, sheet_name=sheet_name)
+    ws = writer.sheets[sheet_name]
+    _style_worksheet(ws)
+    ws.column_dimensions["A"].width = 22
+    ws.column_dimensions["B"].width = 100
+
+
 def export_analysis_to_excel(
         df: pd.DataFrame,
         summary_df: pd.DataFrame,
@@ -904,6 +927,8 @@ def export_analysis_to_excel(
 ) -> bytes:
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        # 피드백 반영: 첫 시트에 화면과 같은 '한눈에 보기' (요약 > 주요 문제 > 개선할 부분)
+        _write_glance_sheet(writer, df, threshold, report_text)
         report_rows = [
             {"구분 항목": "분석 AI 엔진", "상세 분석 내용": mode},
             {"구분 항목": "총 소요 시간", "상세 분석 내용": f"{elapsed_time}초"},
@@ -931,6 +956,8 @@ def export_combined_analysis_to_excel(
 ) -> bytes:
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        _first_report = next(iter(saved_results.values()), {}).get("report", "") if saved_results else ""
+        _write_glance_sheet(writer, df, threshold, _first_report)
         comp_rows = []
         for m_code, res in saved_results.items():
             sections = parse_report_into_sections(res.get("report", ""))
@@ -1075,6 +1102,64 @@ def _add_styled_table(doc: Document, headers: list[str], rows: list[list[str]], 
                 r.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
 
 
+def _add_glance_docx(doc: Document, df: pd.DataFrame, threshold: float, report: str) -> None:
+    """워드 첫 장 '한눈에 보기' 블록 (화면 맨 위 요약과 같은 내용)"""
+    from data_agent.summary import build_glance, glance_to_lines  # 지연 import (순환 방지)
+
+    try:
+        g = build_glance(df, threshold, report or "")
+    except Exception as e:
+        p = doc.add_paragraph()
+        p.add_run(f"요약을 만들지 못했습니다 ({type(e).__name__})")
+        return
+    warn = g.get("status") == "warn"
+
+    p_t = doc.add_paragraph()
+    p_t.paragraph_format.space_after = Pt(6)
+    r_t = p_t.add_run("한눈에 보기")
+    r_t.font.bold = True
+    r_t.font.size = Pt(13)
+    r_t.font.color.rgb = RGBColor(0x06, 0x4E, 0x3B)
+
+    box = doc.add_table(rows=1, cols=1)
+    box.alignment = WD_TABLE_ALIGNMENT.CENTER
+    c = box.cell(0, 0)
+    c.width = Inches(6.77)
+    _set_cell_bg(c, "FEF2F2" if warn else "ECFDF5")
+    _set_cell_margins(c, top=120, bottom=120, left=180, right=180)
+    r_h = c.paragraphs[0].add_run(("[기준 초과] " if warn else "[이상 없음] ") + g.get("headline", ""))
+    r_h.font.bold = True
+    r_h.font.size = Pt(12)
+    r_h.font.color.rgb = RGBColor(0x99, 0x1B, 0x1B) if warn else RGBColor(0x06, 0x5F, 0x46)
+
+    for title, lines in glance_to_lines(g):
+        p_h = doc.add_paragraph()
+        p_h.paragraph_format.space_before = Pt(10)
+        p_h.paragraph_format.space_after = Pt(3)
+        p_h.paragraph_format.keep_with_next = True
+        r = p_h.add_run(title)
+        r.font.bold = True
+        r.font.size = Pt(11)
+        r.font.color.rgb = RGBColor(0x04, 0x78, 0x57)
+        body = lines[1:] if title.startswith("①") else lines  # ①의 첫 줄(headline)은 위 상자에 이미 있음
+        for i, line in enumerate(body, 1):
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.2)
+            p.paragraph_format.space_after = Pt(2)
+            lead = "• " if title.startswith("①") else f"{i}. "
+            r1 = p.add_run(lead)
+            r1.font.bold = True
+            r1.font.color.rgb = RGBColor(0x05, 0x96, 0x69)
+            r2 = p.add_run(line)
+            r2.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
+
+    p_n = doc.add_paragraph()
+    p_n.paragraph_format.space_before = Pt(8)
+    r_n = p_n.add_run(f"※ 기준값 {threshold}%: 문제 비율(불량률·빈칸 비율·FAIL 비율 등)이 이 값을 넘으면 기준 초과로 봅니다. 자세한 근거는 다음 내용과 엑셀 통계표를 보세요.")
+    r_n.font.size = Pt(8.5)
+    r_n.font.color.rgb = RGBColor(0x6B, 0x72, 0x80)
+
+
 def export_analysis_to_docx(
         target_df: pd.DataFrame,
         report: str,
@@ -1098,7 +1183,6 @@ def export_analysis_to_docx(
     style_normal._element.rPr.rFonts.set(qn('w:eastAsia'), '맑은 고딕')
 
     analyzed_at_str = analyzed_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    verdict = evaluate_threshold_verdict(target_df, threshold)
 
     tbl = doc.add_table(rows=1, cols=1)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1126,18 +1210,13 @@ def export_analysis_to_docx(
 
     doc.add_paragraph()
 
-    _add_styled_table(
-        doc,
-        ["평가 항목", "사내 기준 자동 판정 결과 (요약)"],
-        [
-            ["사내 관리 기준값", f"{threshold}%"],
-            ["데이터 품질 진단", verdict],
-        ],
-        [1.5, 5.27]
-    )
+    # 피드백 반영: 첫 장에 화면과 같은 '한눈에 보기', 판정은 여기서 한 번만
+    _add_glance_docx(doc, target_df, threshold, report)
 
     parsed_sections = parse_report_into_sections(report)
     for sec in parsed_sections:
+        if sec["구분 항목"] == "자동 기준 판정 요약":
+            continue
         p_head = doc.add_paragraph()
         p_head.paragraph_format.space_before = Pt(16)
         p_head.paragraph_format.space_after = Pt(6)
@@ -1206,7 +1285,6 @@ def export_combined_analysis_to_docx(
 
     first_res = next(iter(results_dict.values()))
     analyzed_at_str = first_res.get("analyzed_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    verdict = evaluate_threshold_verdict(target_df, threshold)
 
     tbl = doc.add_table(rows=1, cols=1)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1234,18 +1312,18 @@ def export_combined_analysis_to_docx(
 
     doc.add_paragraph()
 
-    summary_rows = [
-        ["적용 사내 기준", f"{threshold}%"],
-        ["자동 품질 판정", verdict],
-    ]
-    for m_code, r_data in results_dict.items():
-        summary_rows.append([f"[{model_labels.get(m_code, m_code)}] 분석 시간", f"{r_data['elapsed_time']}초"])
+    _add_glance_docx(doc, target_df, threshold, first_res.get("report", ""))
 
+    summary_rows = []
+    for m_code, r_data in results_dict.items():
+        summary_rows.append([model_labels.get(m_code, m_code), f"{r_data['elapsed_time']}초"])
+
+    doc.add_paragraph()
     _add_styled_table(
         doc,
-        ["비교 지표", "결과 요약"],
+        ["AI 모델", "분석 시간"],
         summary_rows,
-        [2.0, 4.77]
+        [4.0, 2.77]
     )
 
     p_info = doc.add_paragraph()
@@ -1275,6 +1353,8 @@ def export_combined_analysis_to_docx(
 
         parsed_sections = parse_report_into_sections(r_data["report"])
         for sec in parsed_sections:
+            if sec["구분 항목"] == "자동 기준 판정 요약":
+                continue
             p_head = doc.add_paragraph()
             p_head.paragraph_format.space_before = Pt(12)
             p_head.paragraph_format.space_after = Pt(4)
