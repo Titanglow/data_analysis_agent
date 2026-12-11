@@ -46,8 +46,8 @@ from data_agent.ui.chatflow import (
     render_advanced_extensions_hub,
     _stat_tables_cached,
 )
-from data_agent.ui.glance import render_glance, render_reading_guide, render_sample_card, TERM_HELP
-from data_agent.summary import build_glance
+from data_agent.ui.glance import render_glance, render_reading_guide, render_sample_card, render_tutorial_entry, TERM_HELP
+from data_agent.summary import build_glance, suggest_queries
 
 from data_agent.config import (
     PRIMARY_COLOR,
@@ -375,6 +375,7 @@ def show_admin_dashboard():
 
 
 st.title("📊 자연어 기반 사내 데이터 분석 Agent")
+render_tutorial_entry()
 
 up_col1, up_col2 = st.columns([4, 1])
 with up_col1:
@@ -835,7 +836,7 @@ if not is_history_loaded and ((not uploaded_files and not st.session_state.get("
         build_pipeline_status_html(has_file=False, has_query_df=False, saved_results={}),
         unsafe_allow_html=True,
     )
-    st.info("👆 좌측 또는 상단에 분석할 사내 데이터를 업로드하거나, **[샘플 파일 셋업]**, 혹은 좌측의 **[📜 분석 기록 불러오기]**를 이용해주세요.")
+    st.info("👆 위에서 분석할 파일을 올리거나, '💡 샘플 데이터로 먼저 체험해 보기'에서 샘플을 셋업하세요. 예전 결과는 왼쪽 '📜 과거 분석 기록'에서 불러올 수 있습니다. 처음이면 맨 위 '🎓 사용법'을 눌러 보세요.")
 else:
     if aux_sheets:
         with st.expander(f"📎 보조 시트({', '.join(aux_sheets.keys())}) 원문 보기 (메인 집계 건수 오염 방지를 위해 자동 분리됨)", expanded=False):
@@ -891,13 +892,23 @@ else:
     active_filter_text = ""
 
     with tab_nl:
+        # 피드백 반영: 생산 데이터인데 TC용 예시(Procedure 미기입)가 나오던 문제 -> 올린 데이터로 예시를 만듦
+        _qe_key = ("query_examples", st.session_state.get("current_file_sig"))
+        _query_examples = st.session_state.get("_query_examples_cache", {}).get(_qe_key)
+        if _query_examples is None:
+            try:
+                _query_examples = suggest_queries(raw_df)
+            except Exception:
+                _query_examples = []
+            st.session_state["_query_examples_cache"] = {_qe_key: _query_examples}
         st.caption(
-            f"테이블(`{TABLE_NAME}`) 컬럼: `{list(raw_df.columns)}` | "
-            "💡 입력 예시: **`Fail 조회해줘`**, **`Procedure 미기입`**, **`상위 30건`**"
+            "💡 이 데이터에 맞는 입력 예시: " + (", ".join(f"**`{q}`**" for q in _query_examples) or "**`상위 30건`**")
         )
         nl_question = st.text_input("조회 조건을 자연어로 입력하세요 (비워두면 제한 없이 전체 데이터를 조회합니다):", value="", key="nl_q_input")
         auto_sql = build_smart_sql(nl_question, raw_df, TABLE_NAME)
-        st.code(auto_sql, language="sql")
+        with st.expander("🔧 자동으로 만든 조회문(SQL)과 칸 목록 보기", expanded=False):
+            st.caption(f"칸 목록: `{list(raw_df.columns)}`")
+            st.code(auto_sql, language="sql")
 
         if is_history_loaded:
             df = raw_df
@@ -906,8 +917,9 @@ else:
         else:
             try:
                 df = run_sql_query(auto_sql, db_path=_active_db_path())
-                st.success(f"✅ SQL 자동 실행 완료: 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
-                st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
+                st.success(f"✅ 전체 **{len(raw_df):,}건** 중 **{len(df):,}건** 조회됨")
+                with st.expander(f"📄 조회된 데이터 표 보기 ({len(df):,}건)", expanded=False):
+                    st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
                 if nl_question.strip():
                     active_filter_text = nl_question.strip()
             except Exception as e:
@@ -917,12 +929,15 @@ else:
 
     with tab_kw:
         c1, c2 = st.columns([3, 1])
-        kw_input = c1.text_input("검색 키워드 입력 (쉼표 `,` 구분, 예: `선물하기, High, 장바구니`)", value="", key="kw_q_input")
+        _kw_eg = ", ".join(q for q in _query_examples if "미기입" not in q and "상위" not in q and "조회" not in q) or "키워드1, 키워드2"
+        kw_input = c1.text_input(f"검색 키워드 입력 (쉼표 `,` 구분, 예: `{_kw_eg}`)", value="", key="kw_q_input")
         match_type = c2.radio("조건", options=["OR (하나라도 포함)", "AND (모두 포함)"], horizontal=True)
         if not is_history_loaded and kw_input.strip():
             df = filter_by_keywords(raw_df, kw_input, match_all=match_type.startswith("AND"))
             active_filter_text = f"키워드({kw_input.strip()})"
-        st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
+            st.success(f"✅ 키워드로 **{len(df):,}건** 조회됨")
+        with st.expander(f"📄 조회된 데이터 표 보기 ({len(df):,}건)", expanded=False):
+            st.dataframe(style_dataframe_with_colors(df), width="stretch", hide_index=True)
 
     with tab_sql:
         sql_input = st.text_area("수동 SQL 입력", value=auto_sql, height=80)

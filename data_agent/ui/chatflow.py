@@ -37,7 +37,7 @@ def _llm_runtime_options() -> dict:
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
 from data_agent.report_facts import build_report_facts
-from data_agent.summary import strip_verdict_banner
+from data_agent.summary import strip_verdict_banner, build_news_keywords
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
     parse_llm_check_output, parse_llm_verify_output,
@@ -427,7 +427,20 @@ def fetch_related_news_links(query_keyword: str, max_items: int = 4) -> list[dic
 
 
 def render_related_links_box(target_df: pd.DataFrame):
-    all_cols = target_df.columns.tolist()
+    # 이전: 분류 칸이 없으면 첫 글자 칸(=파일명 칸)의 값, 즉 'sample_배민 TC.xlsx'가 그대로 검색어가 돼 결과 0건
+    # 수정: 파일 이름에서 주제 낱말만 뽑고 + 분야(제조/앱) + 이슈 낱말(불량 원인/오류)로 2~4단어 검색어를 만듦
+    try:
+        search_query = build_news_keywords(target_df, st.session_state.get("current_file_sig", "").rsplit("_", 1)[0])
+    except Exception:
+        search_query = ""
+    if not search_query.strip():
+        search_query = _legacy_news_query(target_df)
+
+    _render_links_expander(search_query)
+
+
+def _legacy_news_query(target_df: pd.DataFrame) -> str:
+    all_cols = [c for c in target_df.columns.tolist() if str(c) not in ("파일명", "시트명")]
     keywords = []
     if "불량유형" in all_cols:
         keywords.extend(target_df["불량유형"].dropna().astype(str).unique()[:2].tolist())
@@ -438,14 +451,16 @@ def render_related_links_box(target_df: pd.DataFrame):
                 keywords.extend(vals[:1])
         keywords.append("SW 품질 테스트 자동화")
     else:
-        cat_cols = target_df.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+        cat_cols = target_df[all_cols].select_dtypes(include=["object", "category", "string"]).columns.tolist()
         if cat_cols:
             vals = [str(v) for v in target_df[cat_cols[0]].astype(str).unique() if str(v) != "-"]
             keywords.extend(vals[:2])
 
-    search_query = " ".join(keywords[:3]) if keywords else "사내 데이터 품질 관리 자동화"
+    return " ".join(keywords[:3]) if keywords else "데이터 품질 관리"
 
-    with st.expander(f"🌐 분석 데이터 연관 뉴스 & 외부 기술 자료 링크 자동 추천 (키워드: `{search_query}`)", expanded=False):
+
+def _render_links_expander(search_query: str) -> None:
+    with st.expander(f"🌐 관련 뉴스·자료 찾아보기 (검색어: `{search_query}`)", expanded=False):
         custom_kw = st.text_input("🔎 연관 뉴스/기술자료 검색 키워드 (직접 수정 가능):", value=search_query)
         # 이전: 접혀 있어도 매 실행마다 데이터 값(불량유형/Domain 등)을 Google News로 전송 -> 사용자가 켤 때만 외부 조회
         allow_external = st.toggle(
@@ -826,6 +841,11 @@ def render_visualization_fragment(
         defect_threshold: float,
 ):
     st.subheader("2️⃣ 차트와 통계표 (숫자 근거 보기)")
+    # 피드백 반영: 아래쪽 기능이 많아 복잡함 -> 필요할 때만 펼쳐 보기 (접혀 있으면 차트·표를 계산하지 않아 화면도 빨라짐)
+    if not st.toggle("📊 차트와 통계표 펼쳐 보기", value=False, key="show_section2",
+                     help="'한눈에 보기'의 숫자가 어디서 나왔는지 차트·통계표·빈칸 TC ID 명단으로 확인합니다."):
+        st.caption("요약 숫자의 근거(차트, 통계표, 빈칸 TC ID 명단, TC 내용 점검)를 보려면 위 스위치를 켜세요.")
+        return
     v_tab1, v_tab2, v_tab3, v_tab4 = st.tabs([
         "🎯 핵심 차트 (많은 순위·묶음·기준선)",
         "🛠️ 직접 골라 만드는 차트",
@@ -986,22 +1006,23 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
         target_df, raw_df, active_filter_text, threshold=defect_threshold
     )
 
-    q_mode = st.radio(
-        "🤖 질문 생성 방식 선택",
-        options=[
-            "🤖 AI 비서 자동 맞춤 질문 (1번 조회 조건과 100% 자동 연동됨)",
-            "✍️ 사용자 직접 질문 입력/수정",
-        ],
-        horizontal=True,
-    )
+    st.caption(f"아래 **🚀 AI 분석 시작** 버튼만 누르면 됩니다. 1번에서 고른 데이터({len(target_df):,}건)에 맞는 질문이 이미 자동으로 들어가 있습니다.")
 
-    if q_mode.startswith("🤖"):
-        st.info(f"**💡 AI 비서가 1번 자연어 조회 조건(`{active_filter_text or '전체 조회'}`)과 데이터({len(target_df):,}건, 기준 {defect_threshold}%)를 융합하여 만든 분석 질문입니다:**\n\n{auto_assistant_q}")
-        question = auto_assistant_q
-    else:
-        question = st.text_input("💡 에이전트에게 지시할 분석 질문을 자유롭게 입력하세요:", value=auto_assistant_q)
-
-    render_related_links_box(target_df)
+    # 피드백 반영: 질문 설정은 필요할 때만 펼쳐 보도록 접어 둠
+    with st.expander("✍️ AI에게 보낼 질문 보기·바꾸기 (선택)", expanded=False):
+        q_mode = st.radio(
+            "질문 방식",
+            options=[
+                "🤖 자동 질문 사용 (1번 조회 조건에 맞춰 자동으로 만듦)",
+                "✍️ 직접 질문 쓰기",
+            ],
+            horizontal=True,
+        )
+        if q_mode.startswith("🤖"):
+            st.info(f"**💡 1번 조회 조건(`{active_filter_text or '전체'}`)과 데이터({len(target_df):,}건, 기준 {defect_threshold}%)로 만든 질문:**\n\n{auto_assistant_q}")
+            question = auto_assistant_q
+        else:
+            question = st.text_input("AI에게 물어볼 내용을 자유롭게 쓰세요:", value=auto_assistant_q)
 
     is_analyzing = st.session_state.get("is_analyzing", False)
 
@@ -1357,6 +1378,10 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         width="stretch",
                     )
 
+    # 연관 뉴스·자료는 부가 기능이라 3번 맨 아래에 접어서 둠
+    render_related_links_box(target_df)
+
+
 
 def export_consistency_benchmark_to_docx(
         target_df: pd.DataFrame,
@@ -1510,6 +1535,12 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
 
 def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sheets, defect_threshold, rag_knowledge_text):
     st.subheader("4️⃣ 추가 질문하기 & 답변이 매번 같은지 확인")
+    if st.session_state.get("chat_popup_mode"):
+        st.session_state["show_section4"] = True  # 팝업 채팅창이 이 섹션 안에서 그려지므로 켜 둠
+    if not st.toggle("💬 추가 기능 펼쳐 보기", key="show_section4",
+                     help="리포트를 본 뒤 더 묻고 싶은 것이 있을 때(채팅), AI 답변이 매번 같은지 확인하고 싶을 때(3회 반복 비교) 씁니다."):
+        st.caption("리포트를 보고 더 궁금한 점을 AI에게 묻거나, 같은 질문을 3번 돌려 답이 같은지 비교할 때 위 스위치를 켜세요.")
+        return
 
     tab_a, tab_c = st.tabs([
         "💬 [기능 A] 대화형 후속 질문 채팅방 (팝업창 모드 시 1·2·3번 자유 스크롤 지원)",
