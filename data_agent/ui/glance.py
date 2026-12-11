@@ -126,25 +126,40 @@ def render_glance(g: dict, meta: str = "", is_dark: bool = False) -> None:
         unsafe_allow_html=True,
     )
 
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        with st.container(border=True):
-            st.markdown("**① 분석 결과 요약**")
-            for label, value in g.get("metrics", []):
-                st.markdown(f"- {label}: **{value}**", help=_term_help_for(label))
-    with c2:
-        with st.container(border=True):
-            st.markdown("**② 주요 문제**")
-            probs = g.get("problems") or ["없음"]
-            for i, p in enumerate(probs, 1):
-                st.markdown(f"{i}. {p}", help=_term_help_for(p))
-    with c3:
-        with st.container(border=True):
-            st.markdown("**③ 개선할 부분**")
-            for i, a in enumerate(g.get("actions") or ["없음"], 1):
-                st.markdown(f"{i}. {a}")
-            st.caption("AI 리포트 4번 '즉시 조치'에서 가져왔습니다." if g.get("actions_by_ai")
-                       else "숫자로 자동 정리한 제안입니다. AI 분석을 돌리면 AI 제안으로 바뀝니다.")
+    # 이전: st.columns + 테두리 상자 3개 -> 내용 줄 수에 따라 상자 높이가 제각각이었음
+    # 수정: 한 줄짜리 HTML 상자 3개(flex, 같은 높이). 어려운 말 도움말은 마우스를 올리면(ⓘ) 보이게 함
+    border_c = "#475569" if is_dark else "#e2e8f0"
+    box_bg = "#0f172a" if is_dark else "#ffffff"
+    text_c = "#e2e8f0" if is_dark else "#1f2937"
+    sub_c = "#94a3b8" if is_dark else "#6b7280"
+
+    def _item(text: str, bold_value: str | None = None) -> str:
+        tip = _term_help_for(text)
+        tip_html = (f' <span title="{escape(tip)}" style="cursor:help; color:{sub_c}; font-size:0.8em;">ⓘ</span>'
+                    if tip else "")
+        body = escape(text) + (f": <b>{escape(bold_value)}</b>" if bold_value is not None else "")
+        return f'<li style="margin:4px 0;">{body}{tip_html}</li>'
+
+    m_items = "".join(_item(k, v) for k, v in g.get("metrics", [])) or "<li>없음</li>"
+    p_items = "".join(_item(p) for p in (g.get("problems") or ["없음"]))
+    a_items = "".join(_item(a) for a in (g.get("actions") or ["없음"]))
+    a_note = ("AI 리포트 4번 '즉시 조치'에서 가져왔습니다." if g.get("actions_by_ai")
+              else "숫자로 자동 정리한 제안입니다. AI 분석을 돌리면 AI 제안으로 바뀝니다.")
+
+    def _box(title: str, inner: str, note: str = "") -> str:
+        note_html = f'<div style="margin-top:auto; padding-top:8px; font-size:0.8rem; color:{sub_c};">{escape(note)}</div>' if note else ""
+        return (f'<div style="flex:1 1 0; min-width:240px; display:flex; flex-direction:column; background:{box_bg}; '
+                f'border:1px solid {border_c}; border-radius:10px; padding:12px 16px; color:{text_c}; font-size:0.95rem;">'
+                f'<div style="font-weight:700; margin-bottom:6px;">{title}</div>{inner}{note_html}</div>')
+
+    st.markdown(
+        '<div style="display:flex; gap:14px; align-items:stretch; flex-wrap:wrap; margin-bottom:6px;">'
+        + _box("① 분석 결과 요약", f'<ul style="margin:0; padding-left:1.2em;">{m_items}</ul>')
+        + _box("② 주요 문제", f'<ol style="margin:0; padding-left:1.4em;">{p_items}</ol>')
+        + _box("③ 개선할 부분", f'<ol style="margin:0; padding-left:1.4em;">{a_items}</ol>', a_note)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
     if meta:
         st.caption(meta)
 
