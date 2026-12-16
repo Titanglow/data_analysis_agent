@@ -1430,6 +1430,9 @@ def export_consistency_benchmark_to_docx(
         )
 
     def _tbl(headers: list[str], rows: list[list[str]], widths_pct: list[int]) -> str:
+        if len(widths_pct) != len(headers):
+            # 칸 수가 바뀌어도(예: '숫자 검증' 칸 추가, 예전 기록) 오류 없이 같은 너비로 나눔
+            widths_pct = [100 // max(len(headers), 1)] * len(headers)
         total_dxa = 9638
         grid = "".join(f'<w:gridCol w:w="{int(total_dxa * (w / 100.0))}"/>' for w in widths_pct)
         borders = (
@@ -1478,7 +1481,7 @@ def export_consistency_benchmark_to_docx(
         _tbl(
             list(metrics_df.columns),
             metrics_df.astype(str).values.tolist(),
-            [11, 18, 12, 15, 14, 15, 15],
+            [10, 16, 10, 13, 12, 13, 14, 12],  # 회차·모델·시간·목차·총 건수·판정·인용 수치·숫자 검증
         ),
         _p("■ 3. [상세 비교] 1회차 vs 2회차 vs 3회차 단락별 실제 출력 내용 비교", bold=True, size_hp=22, color="047857", before=160, after=70),
         _tbl(
