@@ -385,8 +385,12 @@ def _verify_conclusion(verifs: list) -> str:
     fixed = st_list.count("retry_pass") + st_list.count("corrected")
     warn_n = sum(len((v or {}).get("errors") or []) for v in verifs if (v or {}).get("status") == "warn")
     run_txt = ", ".join(f"{i + 1}회차 {s}" for i, s in enumerate(shorts))
-    tail = ("최종 불일치 0건으로, 숫자 오류는 검증 단계에서 모두 걸러졌습니다." if warn_n == 0
-            else f"최종 불일치 {warn_n}건은 리포트 끝에 경고로 남겼습니다.")
+    if warn_n == 0 and fixed == 0:
+        tail = "3회 모두 AI가 쓴 숫자가 처음부터 집계와 일치했습니다."
+    elif warn_n == 0:
+        tail = "틀린 숫자는 재작성·자동 보정으로 고쳐져 최종 불일치 0건입니다."
+    else:
+        tail = f"최종 불일치 {warn_n}건은 리포트 끝에 경고로 남겼습니다."
     return (f"💡 [실무 결론 — 숫자 검증]: 1차 통과 {first_ok}회 / 재작성·보정 {fixed}회 / 최종 불일치 {warn_n}건 "
             f"({run_txt}). {tail}")
 
@@ -1722,7 +1726,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
 
             def _extract_sec_summary(sec_map: dict, prefix: str) -> str:
                 txt = next((v for k, v in sec_map.items() if prefix in k), "")
-                lines = [l.lstrip("•-*▶ ").strip() for l in str(txt).splitlines() if l.strip()]
+                lines = [l.lstrip("•-*▶# ").strip() for l in str(txt).splitlines() if l.lstrip("•-*▶# ").strip()]
                 return "\n".join(f"• {l[:85]}" for l in lines[:3]) if lines else "(내용 없음)"
 
             sec_comp_rows = [

@@ -682,7 +682,8 @@ def _format_section_text_for_excel(text: str) -> str:
 
     formatted_lines = []
     for raw_line in cleaned.splitlines():
-        line = raw_line.strip()
+        # 모델이 소제목을 '#### 미기입·오기 의심 점검'처럼 쓰면 엑셀·워드·3회 비교표에 '####'가 그대로 보였음
+        line = re.sub(r"^#{1,6}\s*", "", raw_line.strip())
         if not line or re.match(r"^[-*•▪▶\s]+$", line):
             continue
         if re.match(r"^\|?[\s\-:|]+\|?$", line):
