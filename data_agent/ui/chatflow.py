@@ -613,7 +613,11 @@ def _execute_chat_turn(
     saved_rep_context = ""
     if st.session_state.get("saved_results"):
         first_m = next(iter(st.session_state["saved_results"].values()))
-        saved_rep_context = f"\n[직전 3번 AI 분석 리포트 요약]\n{first_m.get('report', '')[:1200]}\n"
+        # 1·2번(코드 작성 숫자)은 아래 집계표와 겹치므로 AI가 쓴 3·4번 위주로 짧게 넣음
+        rep_txt = strip_verdict_banner(first_m.get("report", ""))
+        m34 = re.search(r"^#*\s*3\.", rep_txt, flags=re.MULTILINE)
+        rep_txt = rep_txt[m34.start():] if m34 else rep_txt
+        saved_rep_context = f"\n[직전 3번 AI 분석 리포트 요약]\n{rep_txt[:900]}\n"
 
     if len(matched_sub_df) > 0:
         sub_rows_str = (
@@ -658,9 +662,11 @@ def _execute_chat_turn(
     )
 
     _opts = _llm_runtime_options()
+    # 대화방 답은 3~6줄이라 출력 한도를 작게, 사내 규정도 앞부분만 넣어 로컬 모델 입력을 줄임
+    # (12/16 내 PC 실측: 규정 전문 + 집계표 + 리포트 + 출력 한도 2,500토큰으로 600초 시간 초과)
     ans_text, ans_el = call_llm(
-        chat_prompt, mode=chat_model, knowledge_context=rag_knowledge_text,
-        api_keys=_opts["api_keys"], local_model=_opts["local_model"],
+        chat_prompt, mode=chat_model, knowledge_context=(rag_knowledge_text or "")[:2500],
+        api_keys=_opts["api_keys"], local_model=_opts["local_model"], num_predict=800,
     )
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 

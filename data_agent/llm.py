@@ -182,8 +182,11 @@ def call_llm(
     knowledge_context: str = "",
     api_keys: dict | None = None,
     local_model: str | None = None,
+    num_predict: int | None = None,
 ) -> tuple[str, float]:
     """
+    num_predict: 로컬 Ollama 최대 출력 토큰 (없으면 리포트용 기본값). 짧게 답하는 대화방은 작게 줘서
+                 컨텍스트(num_ctx)·생성 시간을 줄임 (12/16 대화방 600초 시간 초과 대응)
     api_keys: {"groq": "...", "gemini": "..."} - 사용자 세션(사이드바)에서 입력한 키.
               os.environ에 쓰면 서버의 모든 사용자가 같은 키를 쓰게 되므로 인자로만 전달받음.
               비어 있으면 .env / 환경변수 값을 사용.
@@ -221,7 +224,8 @@ def call_llm(
                 sys_prompt += f"\n\n[사내 규정 및 참고 지식 (RAG)]\n반드시 아래 규정을 참고하여 작성하세요.\n{knowledge_context}"
 
             ollama_prompt = f"{sys_prompt}\n\n[사용자 요청]\n{prompt}"
-            num_predict = 2048 if mode == "local_ollama_fast" else 2500
+            if not num_predict:
+                num_predict = 2048 if mode == "local_ollama_fast" else 2500
             num_ctx, need_tokens, overflow = _pick_num_ctx(ollama_prompt, num_predict)
 
             base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
