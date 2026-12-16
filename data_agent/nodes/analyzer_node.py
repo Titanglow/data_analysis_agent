@@ -43,4 +43,7 @@ def analyzer_node(state: dict[str, Any]) -> dict[str, Any]:
             "key_distributions": trends[:10],
         },
         "elapsed_time": elapsed,
+        "run_trace": list(state.get("run_trace") or []) + [
+            {"node": "analyzer", "sec": elapsed, "anomalies": len(anomalies), "trends": len(trends)}
+        ],
     }

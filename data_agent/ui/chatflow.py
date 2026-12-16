@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import zipfile
 from html import escape
 from pathlib import Path
@@ -38,6 +39,7 @@ def _llm_runtime_options() -> dict:
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
 from data_agent.report_facts import build_report_facts
 from data_agent.nodes.verifier_node import verification_badge, verification_short
+from data_agent.ui.flow_view import build_flow_html
 from data_agent.summary import strip_verdict_banner, build_news_keywords
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
@@ -1138,13 +1140,25 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             )
 
             agent_app = build_agent_graph()
+            _t_stat = time.perf_counter()
             _stat_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
             stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _stat_tables.items())
             facts_now = key_issue_facts(_stat_tables)
+            _t_facts = time.perf_counter()
             try:  # 리포트 1·2번 섹션은 코드가 작성 (실패해도 기존 방식으로 진행)
                 report_facts_now = build_report_facts(_stat_tables, target_df, verdict_now, defect_threshold)
             except Exception:
                 report_facts_now = {}
+            # 실행 흐름도(🧭)에 보여 줄 그래프 실행 전 단계 기록
+            flow_pre = {
+                "file": st.session_state.get("current_file_sig", "").rsplit("_", 1)[0] or "데이터",
+                "rows": int(len(target_df)),
+                "threshold": defect_threshold,
+                "verdict": ("🚨 기준 초과" if str(verdict_now).startswith("🚨") else "✅ 이상 없음"),
+                "rag": bool(rag_knowledge_text),
+                "stat_sec": round(_t_facts - _t_stat, 3),
+                "facts_sec": round(time.perf_counter() - _t_facts, 3),
+            }
 
             compact_sample_str = _build_compact_sample_str(target_df, max_rows=5)
 
@@ -1193,6 +1207,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     raise RuntimeError(str(res["llm_error"]).replace("\n", " ").replace(">", "").strip()[:300])
                 res["analyzed_at"] = analyzed_at_now
                 res["applied_threshold"] = defect_threshold
+                res["flow_pre"] = flow_pre
                 res["excel_bytes"] = export_analysis_to_excel(
                     target_df, summary_df, res["report"], res["elapsed_time"], m_code,
                     aux_sheets=aux_sheets, threshold=defect_threshold, analyzed_at=analyzed_at_now,
@@ -1412,6 +1427,17 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         key=f"dl_persist_docx_{m_code}_{idx}",
                         width="stretch",
                     )
+
+        # Dify 캔버스처럼 분석 1건이 실제로 지나간 노드를 보여 줌 (노드별 시간·재작성·숫자 대조)
+        with st.expander("🧭 에이전트 실행 흐름도 보기 (어떤 순서로 처리됐는지)", expanded=False):
+            if len(display_models) == 1:
+                m0 = display_models[0]
+                st.html(build_flow_html(saved[m0], MODEL_LABELS.get(m0, m0)))
+            else:
+                flow_tabs = st.tabs([MODEL_LABELS.get(m, m) for m in display_models])
+                for f_tab, m in zip(flow_tabs, display_models):
+                    with f_tab:
+                        st.html(build_flow_html(saved[m], MODEL_LABELS.get(m, m)))
 
     # 연관 뉴스·자료는 부가 기능이라 3번 맨 아래에 접어서 둠
     render_related_links_box(target_df)

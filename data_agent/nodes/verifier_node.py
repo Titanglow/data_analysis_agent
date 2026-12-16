@@ -22,6 +22,7 @@ AI 리포트의 숫자를 코드로 한 번 더 대조하는 검증 노드 (repo
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 MAX_RETRY = 1
@@ -215,6 +216,18 @@ def feedback_text(errors: list[dict]) -> str:
 
 
 def verifier_node(state: dict[str, Any]) -> dict[str, Any]:
+    """검증 + 실행 흐름도용 기록(run_trace)"""
+    t0 = time.perf_counter()
+    out = _verify(state)
+    v = out.get("verification") or {}
+    out["run_trace"] = list(state.get("run_trace") or []) + [{
+        "node": "verifier", "sec": round(time.perf_counter() - t0, 3), "status": v.get("status"),
+        "checked": v.get("checked", 0), "errors": len(v.get("errors") or []), "corrected": len(v.get("corrected") or []),
+    }]
+    return out
+
+
+def _verify(state: dict[str, Any]) -> dict[str, Any]:
     report = str(state.get("report", "") or "")
     retry = int(state.get("verify_retry", 0) or 0)
     if state.get("llm_error") or not report.strip():

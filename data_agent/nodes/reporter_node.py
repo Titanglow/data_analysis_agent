@@ -465,15 +465,23 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         local_model=configurable.get("local_model"),
     )
 
+    # 실행 흐름도용 기록 (몇 번째 작성인지, AI 호출 시간, 1·2번을 코드가 썼는지)
+    trace = list(state.get("run_trace") or [])
+    attempt = 1 + sum(1 for t in trace if t.get("node") == "reporter")
+    step = {"node": "reporter", "sec": round(float(elapsed), 2), "attempt": attempt,
+            "fixed_sections": use_fixed, "prompt_chars": len(prompt), "ok": not is_llm_failure(raw_report)}
+
     if is_llm_failure(raw_report) and verify_feedback and state.get("report"):
         # 재작성 호출만 실패한 경우: 처음 리포트를 살리고 verifier가 보정·경고하도록 넘김
-        return {"elapsed_time": round(prev_elapsed + elapsed, 2), "verify_retry_failed": True}
+        return {"elapsed_time": round(prev_elapsed + elapsed, 2), "verify_retry_failed": True,
+                "run_trace": trace + [step]}
     if is_llm_failure(raw_report):
         # 실패 안내문을 리포트 정제/보완 로직에 태우지 않고 그대로 실패로 반환
         return {
             "report": raw_report,
             "llm_error": raw_report,
             "elapsed_time": round(prev_elapsed + elapsed, 2),
+            "run_trace": trace + [step],
         }
     if use_fixed:
         # 모델이 1·2번을 다시 썼으면 버리고 3번부터 사용, 코드가 쓴 1·2번을 앞에 붙임
@@ -492,4 +500,5 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
     return {
         "report": final_report,
         "elapsed_time": round(prev_elapsed + elapsed, 2),
+        "run_trace": trace + [step],
     }

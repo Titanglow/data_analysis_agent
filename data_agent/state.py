@@ -15,6 +15,7 @@ class AgentState(TypedDict, total=False):
     verify_feedback: str            # 숫자 오류 내용 (있으면 reporter가 1회 재작성, 끝나면 빈 문자열)
     verify_retry: int               # 재작성 요청 횟수 (최대 1회)
     verify_retry_failed: bool       # 재작성 중 LLM 호출이 실패해 이전 리포트를 유지했는지
+    run_trace: list[dict[str, Any]] # 노드별 실행 기록 [{node, sec, ...}] -> 화면 '실행 흐름도'에 표시
     # ※ API 키·로컬 모델명은 state에 넣지 않음(결과/히스토리 JSON에 저장되는 것 방지).
     #   invoke(..., config={"configurable": {"api_keys": ..., "local_model": ...}})로 전달
 
