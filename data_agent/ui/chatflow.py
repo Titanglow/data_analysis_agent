@@ -380,11 +380,15 @@ def _verify_conclusion(verifs: list) -> str:
     shorts = [verification_short(v) for v in verifs]
     if not any(s != "-" for s in shorts):
         return "💡 [실무 결론]: 1·2단락 숫자는 파이썬 코드가 쓰므로 회차마다 같고, 3·4단락 문장 표현만 회차별로 조금씩 다릅니다."
+    st_list = [(v or {}).get("status") for v in verifs]
+    first_ok = st_list.count("pass")
+    fixed = st_list.count("retry_pass") + st_list.count("corrected")
+    warn_n = sum(len((v or {}).get("errors") or []) for v in verifs if (v or {}).get("status") == "warn")
     run_txt = ", ".join(f"{i + 1}회차 {s}" for i, s in enumerate(shorts))
-    bad = sum(1 for v in verifs if (v or {}).get("status") == "warn")
-    tail = ("3회 모두 집계와 맞지 않는 숫자 없이 끝났습니다." if bad == 0
-            else f"{bad}개 회차에 집계와 맞지 않는 내용이 남아 리포트 끝에 경고를 붙였습니다.")
-    return f"💡 [실무 결론 — 숫자 검증]: {run_txt}. {tail}"
+    tail = ("최종 불일치 0건으로, 숫자 오류는 검증 단계에서 모두 걸러졌습니다." if warn_n == 0
+            else f"최종 불일치 {warn_n}건은 리포트 끝에 경고로 남겼습니다.")
+    return (f"💡 [실무 결론 — 숫자 검증]: 1차 통과 {first_ok}회 / 재작성·보정 {fixed}회 / 최종 불일치 {warn_n}건 "
+            f"({run_txt}). {tail}")
 
 
 def generate_smart_assistant_question(
@@ -1674,7 +1678,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
             total_cnt_str = str(len(target_df))
 
             for run_i in range(1, 4):
-                prog.progress((run_i - 1) / 3, text=f"🔄 [{MODEL_LABELS.get(bench_model, bench_model)}] {run_i}/3회차 실행 및 단락별 내용 대조 중...")
+                prog.progress((run_i - 1) / 3, text=f"🔄 [{MODEL_LABELS.get(bench_model, bench_model)}] {run_i}/3회차 실행 · 숫자 검증(틀리면 1회 재작성) 중...")
                 res_i = agent_app.invoke({
                     "question": q_bench,
                     "mode": bench_model,
