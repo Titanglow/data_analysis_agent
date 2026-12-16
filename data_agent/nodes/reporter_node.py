@@ -448,6 +448,15 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
 ### 4. 실무 조치 제안 (즉시 조치 24h / 근본 대책 1개월 R&R 및 기대 효과)
 """
 
+    # 숫자 검증(verifier) 단계에서 오류가 나와 다시 쓰는 경우: 무엇이 틀렸는지 프롬프트 끝에 알려 줌
+    verify_feedback = str(state.get("verify_feedback", "") or "").strip()
+    if verify_feedback:
+        prompt += f"""
+[이전 답변의 숫자 오류 — 이번 답변에서는 반드시 고쳐 쓰십시오]
+{verify_feedback}
+- 위 숫자는 [확정 사실]·집계표의 값으로 바꾸고, 집계표에 없는 숫자는 쓰지 마십시오.
+"""
+
     configurable = (config or {}).get("configurable", {}) or {}
     raw_report, elapsed = call_llm(
         prompt,
@@ -456,6 +465,9 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         local_model=configurable.get("local_model"),
     )
 
+    if is_llm_failure(raw_report) and verify_feedback and state.get("report"):
+        # 재작성 호출만 실패한 경우: 처음 리포트를 살리고 verifier가 보정·경고하도록 넘김
+        return {"elapsed_time": round(prev_elapsed + elapsed, 2), "verify_retry_failed": True}
     if is_llm_failure(raw_report):
         # 실패 안내문을 리포트 정제/보완 로직에 태우지 않고 그대로 실패로 반환
         return {

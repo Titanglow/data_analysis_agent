@@ -709,10 +709,14 @@ def parse_report_into_sections(report_text: str) -> list[dict[str, str]]:
     cleaned_lines = []
     model_info = ""
     status_banner = ""
+    verify_lines = []  # 숫자 검증 노드가 리포트 끝에 붙인 보정·경고 문구 -> 별도 행으로
 
     for raw_line in report_text.splitlines():
         line = raw_line.strip()
-        if not line or re.match(r"^[-*•▪▶\s]+$", line):
+        if not line or re.match(r"^[-*•▪▶>\s]+$", line):
+            continue
+        if line.startswith(">") and "숫자 검증" in line:
+            verify_lines.append(line.lstrip("> ").replace("**", ""))
             continue
         if line.startswith("*(연결 모델:") or line.startswith("*(로컬 모델:"):
             model_info = line.strip("*() ")
@@ -754,6 +758,8 @@ def parse_report_into_sections(report_text: str) -> list[dict[str, str]]:
         formatted_body = _format_section_text_for_excel("\n".join(current_body))
         if formatted_body:
             sections.append({"구분 항목": current_title, "상세 분석 내용": formatted_body})
+    if verify_lines:
+        sections.append({"구분 항목": "숫자 검증 (AI 리포트 숫자 자동 대조)", "상세 분석 내용": "\n".join(verify_lines)})
     return sections
 
 

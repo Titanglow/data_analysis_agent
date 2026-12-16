@@ -252,4 +252,13 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         "zero_types": zero,
         "blank_cols": [r["col"] for r in blank_cols[:3]],
         "suspect_cols": [r["col"] for r in susp_cols[:3]],
+        # 숫자 검증 노드(verifier_node)가 AI 리포트의 숫자를 대조할 정답표
+        "verify": {
+            "total": total,
+            "columns": {r["col"]: {k: r[k] for k in ("blank", "suspect", "base", "na")} for r in rows},
+            "blank_total": sum(r["blank"] for r in rows),
+            "suspect_total": sum(r["suspect"] for r in rows),
+            "miss_n": miss_n if miss_txt else None,
+            "dup_n": dup_n if dup_txt else None,
+        },
     }

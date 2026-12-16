@@ -37,6 +37,7 @@ def _llm_runtime_options() -> dict:
     }
 from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
 from data_agent.report_facts import build_report_facts
+from data_agent.nodes.verifier_node import verification_badge, verification_short
 from data_agent.summary import strip_verdict_banner, build_news_keywords
 from data_agent.tc_quality import (
     LLM_BATCH_SIZE, build_llm_check_prompt, build_llm_verify_prompt, is_tc_like, llm_check_candidates,
@@ -372,6 +373,18 @@ def _stat_tables_cached(target_df: pd.DataFrame, aux_sheets, defect_threshold: f
             cache.pop(next(iter(cache)))
         cache[key] = tables
     return dict(cache[key])
+
+
+def _verify_conclusion(verifs: list) -> str:
+    """3회 반복 비교의 결론 문장: 회차별 숫자 검증 결과(정확성)를 함께 요약"""
+    shorts = [verification_short(v) for v in verifs]
+    if not any(s != "-" for s in shorts):
+        return "💡 [실무 결론]: 1·2단락 숫자는 파이썬 코드가 쓰므로 회차마다 같고, 3·4단락 문장 표현만 회차별로 조금씩 다릅니다."
+    run_txt = ", ".join(f"{i + 1}회차 {s}" for i, s in enumerate(shorts))
+    bad = sum(1 for v in verifs if (v or {}).get("status") == "warn")
+    tail = ("3회 모두 집계와 맞지 않는 숫자 없이 끝났습니다." if bad == 0
+            else f"{bad}개 회차에 집계와 맞지 않는 내용이 남아 리포트 끝에 경고를 붙였습니다.")
+    return f"💡 [실무 결론 — 숫자 검증]: {run_txt}. {tail}"
 
 
 def generate_smart_assistant_question(
@@ -1200,7 +1213,9 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                         logs.append(msg)
                         continue
                     new_results[m_done] = res_done
-                    msg = f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 분석 · 숫자 확인 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
+                    v_badge = verification_badge(res_done.get("verification"))
+                    msg = (f"✅ **{MODEL_LABELS.get(m_done, m_done)}** 분석 · 숫자 확인 · 엑셀/워드 생성 완료 (`{res_done['elapsed_time']}초`)"
+                           + (f" · {v_badge}" if v_badge else ""))
                     status_box.write(msg)
                     logs.append(msg)
                     pipeline_slot.markdown(
@@ -1284,6 +1299,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     "분석 일시": r_item.get("analyzed_at", "-"),
                     "AI 모델": MODEL_LABELS.get(m_code, m_code),
                     "소요 시간": f"{r_item['elapsed_time']} 초",
+                    "숫자 검증": verification_short(r_item.get("verification")),
                 })
             # PyArrow 에러 방지를 위해 astype(str) 처리
             st.dataframe(pd.DataFrame(matrix_rows).astype(str).style.map(color_models_green), width="stretch", hide_index=True)
@@ -1354,6 +1370,17 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
                     f"🕒 분석 일시: **{res_item.get('analyzed_at', '-')}** | "
                     f"⏱️ 소요 시간: **{res_item['elapsed_time']}초**"
                 )
+                # 숫자 검증 결과 (AI 리포트 숫자를 코드가 원본 집계와 대조)
+                v_item = res_item.get("verification") or {}
+                v_badge = verification_badge(v_item)
+                if v_badge:
+                    v_detail = "; ".join((v_item.get("corrected") or []) + (v_item.get("errors") or []))[:300]
+                    if v_item.get("status") == "warn":
+                        st.warning(v_badge + (f" — {v_detail}" if v_detail else ""))
+                    elif v_item.get("status") == "corrected":
+                        st.info(v_badge + (f" — {v_detail}" if v_detail else ""))
+                    else:
+                        st.success(v_badge)
                 # 판정 배너(> **…**)는 맨 위 '한눈에 보기'와 겹치므로 떼고, 리포트 원문은 접어서 보여 줌
                 with st.expander("📄 AI 리포트 전문 (자세히 보기)", expanded=False):
                     st.markdown(strip_verdict_banner(res_item["report"]))
@@ -1501,6 +1528,7 @@ def show_model_visual_popup(m_code: str, res_data: dict, target_df: pd.DataFrame
         f"🕒 분석 일시: **{res_data.get('analyzed_at', '-')}** | "
         f"⏱️ 소요 시간: **{res_data['elapsed_time']}초** | "
         f"분석 대상: **{len(target_df):,}건 (기준 {defect_threshold}%)**"
+        + (f" | {verification_badge(res_data.get('verification'))}" if verification_badge(res_data.get("verification")) else "")
     )
 
     render_smart_charts(target_df, key_prefix=f"popup_{m_code}", defect_threshold=defect_threshold)
@@ -1640,6 +1668,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
 
             bench_rows = []
             raw_reports = []
+            verif_by_run = []
             parsed_by_run = []
             prog = st.progress(0, text="1/3회차 실행 중...")
             total_cnt_str = str(len(target_df))
@@ -1661,6 +1690,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                 rep_i = str(res_i.get("report", ""))
                 el_i = float(res_i.get("elapsed_time", 0.0))
                 raw_reports.append(rep_i)
+                verif_by_run.append(res_i.get("verification") or {})
 
                 secs = parse_report_into_sections(rep_i)
                 sec_map = {s["구분 항목"]: s["상세 분석 내용"] for s in secs}
@@ -1680,6 +1710,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
                     f"총 건수({total_cnt_str}건)": has_exact_count,
                     f"기준({defect_threshold}%) 판정": verdict_match,
                     "인용된 비중(%) 수치": ", ".join(sorted(list(nums_found))[:5]) or "-",
+                    "숫자 검증": verification_short(res_i.get("verification")),
                 })
 
             def _extract_sec_summary(sec_map: dict, prefix: str) -> str:
@@ -1728,7 +1759,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
             diff_notes = [
                 f"✅ [3회 모두 100% 동일하게 유지된 사항]: 사내 기준({defect_threshold}%) 자동 판정 배너, 필수 4대 보고서 목차 구조, 핵심 통계 수치({', '.join(common_nums[:8]) if common_nums else f'총 {total_cnt_str}건'})가 1·2·3회차 모두 흔들림 없이 일치합니다.",
                 f"🔍 [회차별로 미세하게 달라진 부분(차이점)]: 1·2단락의 정량 수치는 고정되어 있으나, 3단락(리스크 해석)과 4단락(조치 제안)에서 문장 어미 및 강조 표현이 회차별로 소폭 다르게 서술되었습니다. (수치 인용 차이: {', '.join(diff_nums[:5]) if diff_nums else '없음 — 모든 핵심 수치 동일'})",
-                "💡 [실무 결론]: 숫자 계산은 파이썬 코드가 전담하므로 3회 반복 시에도 데이터 왜곡(환각)은 0건이며, 조치 제안 문장의 미세한 표현 차이만 존재합니다.",
+                _verify_conclusion(verif_by_run),
             ]
 
             prog.progress(1.0, text="🎉 3회 반복 상세 비교 완료!")

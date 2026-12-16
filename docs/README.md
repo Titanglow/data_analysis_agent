@@ -3,7 +3,7 @@
 엑셀/CSV/워드/텍스트 데이터를 올려 사내 기준(%)에 맞춰 다차원 분석하고, RAG(사내 지식)를 융합하여 멀티 AI 비교 보고서(Word/Excel) 및 대화형 채팅 내역(.txt) 추출까지 수행하는 실무형 AI 에이전트입니다.
 사내 공용 서버(Linux)에서는 보안을 위해 **로컬 Ollama만** 사용하며, Groq·Gemini는 PoC 비교가 필요할 때만 사용자가 직접 API 키를 입력해 쓰는 선택 옵션입니다.
 
-## 🔄 1. 한눈에 보는 파이썬(`.py`) 파일 간 실행 흐름도 (W50 최신)
+## 🔄 1. 한눈에 보는 파이썬(`.py`) 파일 간 실행 흐름도 (W51 최신)
 
 ```mermaid
 flowchart TB
@@ -38,6 +38,9 @@ flowchart TB
         Reporter["📝 reporter_node
 (1·2번 현황·분포는 코드 작성,
 3·4번 진단·조치만 LLM 작성)"]
+        Verifier["✅ verifier_node
+(AI 리포트 숫자를 집계와 대조,
+틀리면 1회 재작성 → 보정·경고)"]
         LLM["🤖 LLM 호출
 🔒 Ollama(기본, 컨텍스트 자동 확장)
 ⚡ Groq / ☁️ Gemini (선택, 키 입력 시)"]
@@ -63,8 +66,10 @@ history_real / history_sample
 
     Analyzer --> Reporter
     Reporter --> LLM
+    Reporter --> Verifier
+    Verifier --> |"숫자 오류 시 1회"| Reporter
 
-    LLM --> |성공한 모델만| MasterExcel & MasterWord & HistoryJSON
+    Verifier --> |성공한 모델만| MasterExcel & MasterWord & HistoryJSON
     HistoryJSON --> |1초 화면 복원| Bookmark
 ```
 
@@ -79,6 +84,10 @@ history_real / history_sample
   - 미실행(Not Run) 행의 실행결과 칸(Actual Result·Defect ID·Tester·Executed Date) 공란은 미기입과 따로 집계
   - 결과 컬럼이 없는 TC 절차서는 "FAIL 판정 불가"로 명시하고 미기입·항목 분포 위주로 분석
 - **AI 리포트 구조:** 숫자를 옮기는 1번(현황)·2번(분류 분포·시나리오 묶음)은 코드가 정확히 작성하고, 해석이 필요한 3번(리스크 진단)·4번(즉시 조치·근본 대책)만 LLM이 확정 사실을 근거로 작성 (소형 모델의 숫자 오기·지시문 베끼기 방지)
+- **AI 리포트 숫자 검증 (verifier):** AI가 쓴 3·4번의 숫자(컬럼별 미기입·오기 의심 건수와 비중, 전체 건수, 기대결과 누락, 중복 의심 묶음, '미기입 0건' 같은 단정)를 코드가 원본 집계와 한 번 더 대조
+  - 틀리면 오류 내용을 알려 주고 **1회만** 다시 쓰게 하고, 그래도 남으면 아는 값은 자동 보정(🔧), 나머지는 리포트 끝 경고(⚠️)
+  - 결과는 화면 배지(✅ 통과 / 🔁 재작성 후 통과 / 🔧 보정 / ⚠️ 불일치)와 엑셀·워드 '숫자 검증' 행, 3회 반복 비교표에 표시
+- **한눈에 보기:** 화면 맨 위와 엑셀·워드 첫 장에 요약 > 주요 문제 > 개선할 부분 3칸 요약 (세부 통계·리포트 원문은 접어서 보기)
 - 여러 시트를 합쳐 분석할 때 다른 시트에만 있는 칸은 미기입으로 세지 않음 (컬럼별 '대상 행 수' 표시)
 - **TC 내용 품질 점검** (2번 화면 '🧪 TC 내용 품질 점검' 탭, 엑셀 핵심집계 시트·리포트에도 반영)
   - ① 절차는 있는데 기대결과(Expected Result / Pass/Fail Criteria) 칸이 비었거나 오기인 TC (별도 컬럼일 때만)
@@ -115,7 +124,7 @@ history_real / history_sample
 
 ## 📁 6. 프로젝트 주요 폴더 및 파일
 - `app.py`: Streamlit 메인 UI (파이프라인 통제, RAG, 팝업 채팅, 히스토리 관리)
-- `data_agent/`: LangGraph 그래프·노드, LLM 라우터, 데이터 로더, 집계/보고서(`excel_exporter.py`), UI 모듈
+- `data_agent/`: LangGraph 그래프·노드(analyzer → reporter → verifier), LLM 라우터, 데이터 로더, 집계/보고서(`excel_exporter.py`), UI 모듈
 - `.session_db/`: 접속자별 SQLite DB (자동 생성·자동 정리, Git 제외)
 - `history_real.json` / `history_sample.json`: 실무/샘플 분석 기록 (Git 제외)
 - `sample_file/`: 실무진 시연 및 1초 체험을 위한 샘플 엑셀/워드 문서 보관 폴더
