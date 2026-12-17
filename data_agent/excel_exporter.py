@@ -198,6 +198,28 @@ def summarize_aux_sheets(aux_sheets: dict[str, pd.DataFrame] | None) -> pd.DataF
     return pd.DataFrame(summary_rows)
 
 
+_PROMPT_META_ROWS = {"파일명", "시트명", "_polarion"}
+
+
+def stat_tables_prompt_text(tables: dict[str, pd.DataFrame]) -> str:
+    """
+    집계표 묶음 → LLM 프롬프트 문자열.
+    '전체 컬럼별 작성 현황' 표에서 파일명·시트명 같은 메타 줄을 뺌.
+    12/17 서버 실측: 대화방 답에 '파일명 63건 100% 완료', '시트명 63건…'처럼 의미 없는 줄을 그대로 옮겨 적음.
+    (화면·엑셀 집계표는 그대로, AI에게 넘기는 글자만 줄임)
+    """
+    parts = []
+    for k, v in (tables or {}).items():
+        t = v
+        if isinstance(v, pd.DataFrame) and len(v) and len(v.columns):
+            first = v.iloc[:, 0].astype(str).str.strip()
+            keep = ~first.isin(_PROMPT_META_ROWS)
+            if keep.any():
+                t = v[keep]
+        parts.append(f"■ {k}\n{table_to_prompt_text(t)}")
+    return "\n\n".join(parts)
+
+
 def table_to_prompt_text(df: pd.DataFrame) -> str:
     """
     LLM 프롬프트용 표 직렬화.

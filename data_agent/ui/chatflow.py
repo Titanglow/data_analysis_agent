@@ -36,7 +36,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask, missing_id_table, missing_id_text, _compact_ids
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, stat_tables_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask, missing_id_table, missing_id_text, _compact_ids
 from data_agent.report_facts import build_report_facts
 from data_agent.nodes.verifier_node import verification_badge, verification_short
 from data_agent.ui.flow_view import build_flow_html
@@ -611,6 +611,47 @@ def _strip_rule_echo(answer: str, rules: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", out).strip() or str(answer)
 
 
+def _tidy_chat_answer(answer: str, question: str = "", max_lines: int = 10) -> str:
+    """
+    대화방 답 정리 (12/17 서버 실측: 요약 대신 집계표를 거의 통째로 옮겨 적음).
+    - 불릿 답 안에 섞인 표 줄(| a | b |)과 구분선 제거 (불릿이 없으면 표만 있는 답이라 그대로 둠)
+    - 파일명·시트명 같은 메타 컬럼을 '100% / 0건'으로 나열한 줄 제거
+    - 문제 없음(미기입 0건·작성률 100%)만 나열한 줄이 많으면 제거
+    - 그래도 길면 앞 max_lines줄만 남김
+    """
+    lines = [ln.rstrip() for ln in str(answer).splitlines()]
+    has_bullet = any(re.match(r"\s*([-•*]|\d+[.)])\s+", ln) for ln in lines)
+    kept = []
+    for ln in lines:
+        plain = ln.replace("**", "").strip()
+        if has_bullet and plain.startswith("|") and plain.count("|") >= 2:
+            continue
+        if has_bullet and re.fullmatch(r"[|:\-\s]{3,}", plain):
+            continue
+        if re.search(r"(파일명|시트명)", plain) and re.search(r"100(\.0)?\s*%|0건|완료", plain):
+            continue
+        kept.append(ln)
+    ok_line = re.compile(r"(미기입|미기재|빈칸|오기)\D{0,6}0건|작성률\D{0,6}100(\.0)?\s*%|100(\.0)?\s*%\s*(완료|작성)")
+    bad_num = re.compile(r"(미기입|미기재|빈칸|오기|누락|FAIL|미실행)\D{0,6}[1-9]")
+    ok_idx = [i for i, ln in enumerate(kept) if ok_line.search(ln) and not bad_num.search(ok_line.sub("", ln))]
+    asks_ok = bool(re.search(r"작성률|완료|100|잘 된|문제 없는|전체 컬럼", question or ""))
+    if len(ok_idx) >= 2 and not asks_ok:  # '문제 없는 컬럼' 나열 → 한 줄로 합침 (질문이 직접 물으면 유지)
+        kept = [ln for i, ln in enumerate(kept) if i not in set(ok_idx)]
+        kept.append("- 나머지 컬럼은 미기입·오기 의심 없이 모두 작성돼 있습니다.")
+    body = [ln for ln in kept if ln.strip()]
+    if len(body) > max_lines:
+        cut, n = [], 0
+        for ln in kept:
+            if ln.strip():
+                n += 1
+            if n > max_lines:
+                break
+            cut.append(ln)
+        kept = cut + ["", "_(답이 길어 앞부분만 표시했어요. 자세한 숫자는 위 집계표를 확인하세요.)_"]
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    return out or str(answer)
+
+
 def _code_missing_id_answer(target_df: pd.DataFrame) -> tuple[str, pd.DataFrame | None]:
     """'컬럼별 미기입 TC ID 명단' 질문은 AI 없이 코드로 바로 답함 (정확·즉시)"""
     table = missing_id_table(target_df)
@@ -689,8 +730,11 @@ def _execute_chat_turn(
     id_block = missing_id_text(target_df)
     chat_prompt = (
         "당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.\n"
-        "아래 집계표와 TC ID 명단을 보고 **핵심 결론을 3~6줄 이내의 불릿(- )으로 바로 답변**하십시오. "
-        "인사말·자기소개·규칙 설명 없이 질문에 대한 답만 쓰십시오.\n\n"
+        "아래 집계표와 TC ID 명단을 보고 **핵심 결론을 3~5줄 불릿(- )으로 바로 답변**하십시오. "
+        "인사말·자기소개·규칙 설명 없이 질문에 대한 답만 쓰십시오.\n"
+        "집계표는 근거 자료입니다. 표의 행을 위에서부터 그대로 옮겨 적거나 표(|)로 다시 그리지 말고, "
+        "질문과 관련된 숫자 2~4개만 골라 '무엇이 문제이고 왜 중요한지'를 한 줄씩 해석하십시오. "
+        "문제가 없는(미기입 0건·작성률 100%) 컬럼은 질문이 직접 묻지 않는 한 쓰지 마십시오.\n\n"
         f"[답변 규칙 — 지키되 출력에 옮겨 쓰지 말 것]\n{chat_rules}\n\n"
         f"[현재 데이터 메모리 범위]: {scope_desc}\n"
         f"[사내 기준({defect_threshold}%) 판정]: {verdict_now}\n"
@@ -710,10 +754,10 @@ def _execute_chat_turn(
     # (12/16 내 PC 실측: 규정 전문 + 집계표 + 리포트 + 출력 한도 2,500토큰으로 600초 시간 초과)
     ans_text, ans_el = call_llm(
         chat_prompt, mode=chat_model, knowledge_context=(rag_knowledge_text or "")[:2500],
-        api_keys=_opts["api_keys"], local_model=_opts["local_model"], num_predict=800,
+        api_keys=_opts["api_keys"], local_model=_opts["local_model"], num_predict=600,
     )
     if not is_llm_failure(ans_text):
-        ans_text = _strip_rule_echo(ans_text, chat_rules)
+        ans_text = _tidy_chat_answer(_strip_rule_echo(ans_text, chat_rules), user_q)
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
     rag_badge = " + 📚 사내 규정 참고" if rag_knowledge_text else ""
@@ -736,10 +780,7 @@ def render_chat_messenger_ui(
         key_suffix: str = "inline",
         chat_height: int = 380,
 ):
-    stat_summary_str = "\n\n".join(
-        f"■ {k}\n{table_to_prompt_text(v)}"
-        for k, v in _stat_tables_cached(target_df, aux_sheets, defect_threshold).items()
-    )
+    stat_summary_str = stat_tables_prompt_text(_stat_tables_cached(target_df, aux_sheets, defect_threshold))
     verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
     has_prev_rep = bool(st.session_state.get("saved_results"))
     filter_badge = f"검색조건('{active_filter_text}') — 총 {len(target_df):,}건 (원본 {len(raw_df):,}건 중)" if active_filter_text else f"전체 {len(target_df):,}건 전수 연동"
@@ -1204,7 +1245,7 @@ def render_agent_analysis_section(target_df, raw_df, summary_df, selected_models
             agent_app = build_agent_graph()
             _t_stat = time.perf_counter()
             _stat_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
-            stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _stat_tables.items())
+            stat_summary_str = stat_tables_prompt_text(_stat_tables)
             facts_now = key_issue_facts(_stat_tables)
             _t_facts = time.perf_counter()
             try:  # 리포트 1·2번 섹션은 코드가 작성 (실패해도 기존 방식으로 진행)
@@ -1726,7 +1767,7 @@ def render_advanced_extensions_hub(target_df, raw_df, active_filter_text, aux_sh
         )
         verdict_now = evaluate_threshold_verdict(target_df, threshold=defect_threshold)
         _bench_tables = _stat_tables_cached(target_df, aux_sheets, defect_threshold)
-        stat_summary_str = "\n\n".join(f"■ {k}\n{table_to_prompt_text(v)}" for k, v in _bench_tables.items())
+        stat_summary_str = stat_tables_prompt_text(_bench_tables)
         facts_bench = key_issue_facts(_bench_tables)
         try:
             report_facts_bench = build_report_facts(_bench_tables, target_df, verdict_now, defect_threshold)
