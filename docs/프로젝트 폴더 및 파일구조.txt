@@ -1,8 +1,8 @@
-[사내 데이터 분석 AI 에이전트 폴더 구조 (W51 최신, 2026-12-16)]
+[사내 데이터 분석 AI 에이전트 폴더 구조 (W51 최신, 2026-12-17)]
 
 📦 data_analysis_agent
  ├── app.py                      # 메인 UI (업로드·세션 DB·기준값 슬라이더, RAG 업로더, 멀티 AI 비교, 📜북마크 저장/복원, ⚙️관리자 대량삭제)
- ├── main.py                     # CLI 터미널 실행 진입점
+ ├── main.py                     # 실행 바로가기 (python main.py = streamlit run app.py, PyCharm 실행 버튼용)
  ├── run.bat                     # 윈도우(내 PC) 실행 배치 파일
  ├── run_server.sh               # 서버 PC(Linux) 실행 스크립트 (tmux 세션 agent: start/restart/stop/status)
  ├── requirements.txt            # 파이썬 의존성 패키지 목록
@@ -17,17 +17,21 @@
  ├── internal_analysis.db        # (구버전 공용 DB, 현재 미사용 - 삭제해도 무방)
  ├── sample_analysis.db          # (구버전 공용 DB, 현재 미사용 - 삭제해도 무방)
  ├── sample_file/                # 실무진 시연 및 1초 체험을 위한 샘플 엑셀/워드 문서 보관 폴더
+ │   ├── sample_배민 TC.xlsx
+ │   ├── sample_위키백과_TC_샘플형식.xlsx
+ │   └── sample_도서대출_SRS_v1.0.docx
  ├── input_data/                 # 로컬 입력 데이터 (sample_data.csv 외 Git 제외)
  ├── output/                     # 결과물 저장 (Git 제외)
  ├── data_agent/                 # 에이전트 핵심 로직 패키지
+ │   ├── __init__.py
  │   ├── config.py               # 설정값 (기본 기준값 1.5%, 기본 로컬 모델, Ollama 주소, 색상 등)
  │   ├── graph.py                # LangGraph 워크플로우 정의 (analyzer → reporter → verifier, 숫자 오류 시 reporter 1회 재작성)
  │   ├── state.py                # 에이전트 상태(State) 정의 (llm_error, verification·verify_feedback·verify_retry 포함. API 키는 config로 전달)
- │   ├── llm.py                  # LLM 라우터 (Ollama 기본·컨텍스트 자동 확장 / Groq·Gemini 선택, timeout·재시도, 실패 표식)
+ │   ├── llm.py                  # LLM 라우터 (Ollama 기본·컨텍스트 자동 확장·출력 길이 num_predict 지정(대화방 800) / Groq·Gemini 선택, timeout·재시도, 실패 표식)
  │   ├── tc_quality.py           # TC 내용 품질 점검 (기대결과 누락, 중복 의심 TC - bge-m3, LLM 절차-기대결과 불일치)
  │   ├── report_facts.py         # TC 리포트 1·2번 섹션(현황·분포) 코드 작성 + 3·4번용 확정 사실 + 숫자 검증용 정답표(verify)
  │   ├── summary.py              # [12/11] '한눈에 보기' 3칸 요약(요약·주요 문제·개선할 부분) 계산 (화면·엑셀·워드 공통)
- │   ├── excel_exporter.py       # 집계·판정 및 보고서 (결과 상태 집계, 컬럼 작성현황, 기준 판정, 마스터 엑셀/워드, 프롬프트용 표 압축)
+ │   ├── excel_exporter.py       # 집계·판정 및 보고서 (결과 상태 집계, 컬럼 작성현황, 기준 판정, [12/17] 컬럼별 미기입·오기 의심 TC ID 명단, 마스터 엑셀/워드, 프롬프트용 표 압축)
  │   ├── nodes/                  # 랭그래프 노드 모듈
  │   │   ├── analyzer_node.py    # 데이터 분석 노드 (통계·키워드 스캔, LLM 호출 없음)
  │   │   ├── reporter_node.py    # 보고서 작성 노드 (기준값 해석 규칙 포함 프롬프트 → LLM 1회, 재작성 시 숫자 오류 내용 추가)
@@ -40,7 +44,7 @@
  │       ├── components.py       # 기본 UI, 배지, 프롬프트용 샘플 문자열 출력 등
  │       ├── glance.py           # [12/11] 화면 맨 위 '한눈에 보기'·'결과 읽는 법'·샘플 소개 카드
  │       ├── flow_view.py        # [12/16] '🧭 에이전트 실행 흐름도' (Dify 캔버스 형태, 노드별 시간·재작성·숫자 대조 기록 표시)
- │       └── chatflow.py         # 병렬 분석 실행, 숫자 검증 배지, 팝업 대화방, 필터/AI 질문 생성, 이력 JSON 저장, 3회 반복 비교, 뉴스 RSS 토글
+ │       └── chatflow.py         # 병렬 분석 실행, 숫자 검증 배지, 팝업 대화방([12/17] TC ID 명단 코드 전달·명단 버튼 코드 즉시 답변·규칙 베끼기 제거), 필터/AI 질문 생성, 이력 JSON 저장, 3회 반복 비교, 뉴스 RSS 토글
  └── docs/                       # 프로젝트 산출물 및 기획 문서
      ├── README.md               # 💡 GitHub 대문 (흐름도·기능·환경변수)
      ├── W??_progress.md         # ?주 차 기록서
