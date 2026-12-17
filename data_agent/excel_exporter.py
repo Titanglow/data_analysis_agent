@@ -356,6 +356,72 @@ def _detect_id_col(df: pd.DataFrame):
     return next((c for c in df.columns if str(c).upper() in ("ID", "TC ID", "TC_ID", "TC-ID", "번호")), None)
 
 
+def _compact_ids(ids: list[str]) -> str:
+    """TC-001, TC-002, TC-003, TC-007 -> "TC-001 ~ TC-003, TC-007" (번호가 이어지는 구간만 묶음)"""
+    out, run = [], []
+
+    def _split(x):
+        m = re.match(r"^(.*?)(\d+)$", x)
+        return (m.group(1), int(m.group(2)), len(m.group(2))) if m else (x, None, 0)
+
+    def _flush():
+        if not run:
+            return
+        out.append(run[0] if len(run) < 3 else f"{run[0]} ~ {run[-1]}")
+        if len(run) == 2:
+            out.append(run[1])
+
+    prev = None
+    for x in ids:
+        cur = _split(x)
+        if prev and cur[1] is not None and prev[1] is not None and cur[0] == prev[0] and cur[1] == prev[1] + 1:
+            run.append(x)
+        else:
+            _flush()
+            run = [x]
+        prev = cur
+    _flush()
+    return ", ".join(out)
+
+
+def missing_id_table(df: pd.DataFrame) -> list[dict]:
+    """
+    컬럼별 미기입·오기 의심 TC ID 명단 (집계표와 같은 기준: 미실행 행 실행결과 칸·다른 시트 칸 제외).
+    12/17 대화방 실측: 명단이 프롬프트에 없어서 llama3.1이 'Precondition TC-051~TC-067'처럼 ID를 지어냄 -> 코드로 전달
+    """
+    id_col = _detect_id_col(df)
+    if id_col is None:
+        return []
+    result_cols = set(find_result_columns(df))
+    notrun = notrun_row_mask(df)
+    exec_cols = set(find_exec_field_columns(df))
+    rows = []
+    for col in df.columns:
+        if col == id_col or str(col) in ("파일명", "시트명", "_polarion"):
+            continue
+        blank = _blank_mask(df[col])
+        susp = suspect_value_mask(df[col]) if col not in result_cols else df[col].map(classify_result_value).eq(SUSPECT_STATUS)
+        keep = ~exempt_mask_for_column(df, col, notrun, exec_cols) & column_applicable_mask(df, col)
+        b_ids = df.loc[blank & keep, id_col].astype(str).tolist()
+        s_ids = df.loc[susp & keep & ~blank, id_col].astype(str).tolist()
+        if b_ids or s_ids:
+            rows.append({"col": str(col), "blank_ids": b_ids, "suspect_ids": s_ids})
+    return rows
+
+
+def missing_id_text(df: pd.DataFrame, max_ids: int = 80) -> str:
+    """프롬프트·코드 답변용 명단 문자열 (컬럼당 한 줄, 연속 번호는 ~로 묶음)"""
+    lines = []
+    for r in missing_id_table(df):
+        for key, label in (("blank_ids", "미기입"), ("suspect_ids", "오기 의심")):
+            ids = r[key]
+            if not ids:
+                continue
+            more = f" 외 {len(ids) - max_ids}건" if len(ids) > max_ids else ""
+            lines.append(f"- {r['col']} {label} {len(ids)}건: {_compact_ids(ids[:max_ids])}{more}")
+    return "\n".join(lines) if lines else "- 미기입·오기 의심 0건 (전 컬럼)"
+
+
 def summarize_result_status(df: pd.DataFrame, max_ids: int = 20) -> pd.DataFrame:
     """결과 컬럼별 PASS/FAIL/미실행/N/A/미기입 건수를 0건까지 명시적으로 집계 (LLM이 '없다'를 정확히 말하도록)"""
     rows = []

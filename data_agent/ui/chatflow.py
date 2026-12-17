@@ -36,7 +36,7 @@ def _llm_runtime_options() -> dict:
         },
         "local_model": st.session_state.get("local_model_choice") or None,
     }
-from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask
+from data_agent.excel_exporter import find_result_columns, classify_result_value, text_series, table_to_prompt_text, suspect_value_mask, key_issue_facts, column_applicable_mask, missing_id_table, missing_id_text, _compact_ids
 from data_agent.report_facts import build_report_facts
 from data_agent.nodes.verifier_node import verification_badge, verification_short
 from data_agent.ui.flow_view import build_flow_html
@@ -595,6 +595,43 @@ def _filter_within_target_df(user_q: str, target_df: pd.DataFrame) -> pd.DataFra
     return target_df[mask]
 
 
+def _strip_rule_echo(answer: str, rules: str) -> str:
+    """
+    답변에서 규칙 문장을 그대로 베낀 줄을 지움.
+    12/17 실측(llama3.1): '상위 집중 항목 요약' 답변에 '사내 기준(100.0%)은 불량률·미기입…' 규칙 문단을 두 번 붙여 씀.
+    """
+    frags = [f.strip()[:22] for f in re.split(r"(?<=[.다])\s+|\n", rules) if len(f.strip()) >= 22]
+    kept = []
+    for line in str(answer).splitlines():
+        plain = line.replace("**", "").strip().lstrip("-•* ").strip()
+        if any(fr in plain for fr in frags) and not re.search(r"TC-\d|\d+건", plain[:40]):
+            continue
+        kept.append(line)
+    out = "\n".join(kept)
+    return re.sub(r"\n{3,}", "\n\n", out).strip() or str(answer)
+
+
+def _code_missing_id_answer(target_df: pd.DataFrame) -> tuple[str, pd.DataFrame | None]:
+    """'컬럼별 미기입 TC ID 명단' 질문은 AI 없이 코드로 바로 답함 (정확·즉시)"""
+    table = missing_id_table(target_df)
+    if not table:
+        return "- 미기입·오기 의심 칸이 없습니다 (전 컬럼 0건). TC ID 컬럼이 없는 양식이면 명단을 만들 수 없습니다.", None
+    lines = []
+    all_ids: list[str] = []
+    for r in table:
+        if r["blank_ids"]:
+            lines.append(f"- **{r['col']}** 미기입 {len(r['blank_ids'])}건: {_compact_ids(r['blank_ids'])}")
+            all_ids += r["blank_ids"]
+        if r["suspect_ids"]:
+            lines.append(f"- **{r['col']}** 오기 의심 {len(r['suspect_ids'])}건: {_compact_ids(r['suspect_ids'])}")
+            all_ids += r["suspect_ids"]
+    from data_agent.excel_exporter import _detect_id_col
+    id_col = _detect_id_col(target_df)
+    rows = target_df[target_df[id_col].astype(str).isin(set(all_ids))] if id_col is not None else None
+    lines.append(f"\n총 {len(set(all_ids))}개 TC에 미기입·오기 의심 칸이 있습니다. ('A ~ B'는 번호가 이어지는 구간, 아래 표에 해당 TC 전체)")
+    return "\n".join(lines), rows
+
+
 def _execute_chat_turn(
         user_q: str,
         chat_model: str,
@@ -636,9 +673,7 @@ def _execute_chat_turn(
     )
     scope_desc = f"검색조건('{active_filter_text}') 필터링된 {len(target_df)}건 (전체 원본 {len(raw_df)}건 중)" if active_filter_text else f"전체 {len(target_df)}건"
 
-    chat_prompt = (
-        "당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.\n"
-        "아래 [파이썬 집계표 (컬럼별 미기입 해당 TC ID 전수 명단 포함)]를 보고 **핵심 결론(해당 TC ID와 Title 등)을 3~6줄 이내의 불릿(- )으로 즉시 답변**하십시오.\n"
+    chat_rules = (
         f"사내 기준({defect_threshold}%)은 불량률·미기입·미실행·FAIL 같은 '문제 비율'의 허용 상한입니다. "
         "작성률·커버리지·통과율처럼 높을수록 좋은 지표에는 '초과'나 🚨를 쓰지 마십시오.\n"
         "FAIL·미실행·N/A·미기입(빈칸)은 서로 다른 상태입니다. 질문이 특정 상태(예: FAIL)를 물으면 "
@@ -648,11 +683,20 @@ def _execute_chat_turn(
         "'오기 의심'('-'·'#'·특수문자만, 또는 한 글자만 쓴 값)은 TC 진행이 불가한 잘못된 기재로 이슈에 포함하되 미기입과 구분해 답하십시오.\n"
         "단, [결과(판정) 컬럼 확인]이 '없음'이면 'FAIL 0건'이 아니라 '결과 칸이 없는 절차서 파일이라 FAIL 판정 불가'라고 먼저 밝히고, "
         "미기입 현황(컬럼별 건수·해당 ID)과 항목별 분포로 답하십시오.\n"
-        "기대결과 누락·중복 TC를 물으면 [TC 품질 점검①②] 표의 건수와 ID로 답하고, 중복은 '의심'으로 표현하십시오.\n\n"
+        "기대결과 누락·중복 TC를 물으면 [TC 품질 점검①②] 표의 건수와 ID로 답하고, 중복은 '의심'으로 표현하십시오.\n"
+        "TC ID는 [컬럼별 미기입·오기 의심 TC ID 명단]에 있는 것만 쓰고, 명단에 없는 ID나 범위를 지어내지 마십시오."
+    )
+    id_block = missing_id_text(target_df)
+    chat_prompt = (
+        "당신은 사용자와 실시간으로 대화하는 정확하고 명쾌한 '사내 데이터 AI 비서'입니다.\n"
+        "아래 집계표와 TC ID 명단을 보고 **핵심 결론을 3~6줄 이내의 불릿(- )으로 바로 답변**하십시오. "
+        "인사말·자기소개·규칙 설명 없이 질문에 대한 답만 쓰십시오.\n\n"
+        f"[답변 규칙 — 지키되 출력에 옮겨 쓰지 말 것]\n{chat_rules}\n\n"
         f"[현재 데이터 메모리 범위]: {scope_desc}\n"
         f"[사내 기준({defect_threshold}%) 판정]: {verdict_now}\n"
         f"[파이썬 집계표 (전체 {len(target_df)}건 전수 스캔 결과 및 미기입 TC ID 명단)]\n"
-        f"{stat_summary_str}\n"
+        f"{stat_summary_str}\n\n"
+        f"[컬럼별 미기입·오기 의심 TC ID 명단 (코드 집계, 'A ~ B'는 번호가 이어지는 구간)]\n{id_block}\n"
         f"{sub_rows_str}\n"
         f"{saved_rep_context}\n"
         f"[직전 대화 맥락]\n"
@@ -668,6 +712,8 @@ def _execute_chat_turn(
         chat_prompt, mode=chat_model, knowledge_context=(rag_knowledge_text or "")[:2500],
         api_keys=_opts["api_keys"], local_model=_opts["local_model"], num_predict=800,
     )
+    if not is_llm_failure(ans_text):
+        ans_text = _strip_rule_echo(ans_text, chat_rules)
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
     rag_badge = " + 📚 사내 규정 참고" if rag_knowledge_text else ""
@@ -741,7 +787,7 @@ def render_chat_messenger_ui(
     chip_c1, chip_c2, chip_c3, chip_c4 = st.columns(4)
     triggered_q = None
     if chip_c1.button("🔍 컬럼별 미기입 TC ID 명단", key=f"chip1_{key_suffix}", width="stretch"):
-        triggered_q = f"현재 조회된 {len(target_df)}건 중에서 미기입(빈칸/공란)이 있는 컬럼 이름과, 각 컬럼별로 미기입된 실제 TC ID(및 제목) 목록을 빠짐없이 알려줘."
+        triggered_q = "[코드 명단]"
     if chip_c2.button("📊 상위 집중 항목 요약", key=f"chip2_{key_suffix}", width="stretch"):
         triggered_q = f"현재 조회된 {len(target_df)}건에서 사내 기준({defect_threshold}%) 이상이거나 가장 비중이 큰 상위 3개 항목의 건수와 비중을 요약해줘."
     if chip_c3.button("📋 분석 데이터 핵심 5줄 요약", key=f"chip3_{key_suffix}", width="stretch"):
@@ -755,6 +801,16 @@ def render_chat_messenger_ui(
     )
 
     active_q = triggered_q or user_input
+    if active_q and triggered_q and triggered_q.startswith("[코드 명단]"):
+        # 명단 질문은 AI 없이 코드로 즉시 답변 (AI가 ID를 지어내는 문제 방지, 대기 시간 0초)
+        st.session_state["chat_history"].append({"role": "user", "content": "컬럼별 미기입 TC ID 명단 알려줘"})
+        ans, rows = _code_missing_id_answer(target_df)
+        st.session_state["chat_history"].append({
+            "role": "assistant",
+            "content": f"**🐍 코드 집계** (`0초` · AI 없이 전체 {len(target_df)}건 전수 확인)\n\n{ans}",
+            "matched_df": rows if rows is not None and len(rows) > 0 else None,
+        })
+        active_q = None
     if active_q:
         with st.spinner(f"전체 {len(target_df):,}건 전수 데이터를 기반으로 답변 생성 중..."):
             _execute_chat_turn(
