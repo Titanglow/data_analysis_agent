@@ -26,5 +26,6 @@ internal_analysis.db
 temp/
 backup/
 
-# 7. 발표·가이드 PPT는 로컬에만 보관 (GitHub 제외)
+# 7. 발표·가이드 PPT: docs/ppt 안의 정리본만 GitHub에 올림 (그 밖의 PPT는 제외)
 *.pptx
+!docs/ppt/*.pptx
