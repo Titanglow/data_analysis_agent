@@ -351,6 +351,29 @@ def build_smart_sql(nl_query: str, df: pd.DataFrame, table_name: str) -> str:
     return sql
 
 
+def _fix_zero_missing_claims(ans_text: str, target_df: pd.DataFrame) -> str:
+    """
+    빈칸이 0칸인데 AI가 '미기입 현황: TC ID 20건, Title 20건…'처럼 대상 행 수를 미기입으로 잘못 읽은 줄을 바로잡음
+    (12/28 서버 위키백과 샘플: 미기입 0칸인데 컬럼마다 20건 미기입이라고 답함)
+    """
+    try:
+        blanks = int(target_df.apply(lambda c: c.isna() | c.astype(str).str.strip().eq("")).sum().sum())
+    except Exception:
+        return ans_text
+    if blanks:
+        return ans_text
+    out = []
+    for line in ans_text.splitlines():
+        if re.search(r"미기[입재]", line) and re.search(r"[1-9]\d*\s*건", line):
+            indent = re.match(r"\s*(?:[-*•]\s*)?", line).group(0)
+            out.append(f"{indent}미기입(빈칸): 전 컬럼 0건 (작성률 100%)")
+        elif re.search(r"항목별 분포\s*[:：].*\d+건.*,.*\d+건", line) and not re.search(r"\d+(\.\d+)?%", line):
+            continue  # 컬럼별 고유값 개수를 '분포'로 잘못 옮긴 줄
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _stat_tables_cached(target_df: pd.DataFrame, aux_sheets, defect_threshold: float) -> dict:
     """
     같은 데이터·기준값이면 세션에서 집계표를 재사용.
@@ -723,7 +746,8 @@ def _execute_chat_turn(
         "N/A는 의도적 기재(불필요·원복 등)이므로 결함·미기입으로 보지 마십시오. "
         "'오기 의심'('-'·'#'·특수문자만, 또는 한 글자만 쓴 값)은 TC 진행이 불가한 잘못된 기재로 이슈에 포함하되 미기입과 구분해 답하십시오.\n"
         "단, [결과(판정) 컬럼 확인]이 '없음'이면 'FAIL 0건'이 아니라 '결과 칸이 없는 절차서 파일이라 FAIL 판정 불가'라고 먼저 밝히고, "
-        "미기입 현황(컬럼별 건수·해당 ID)과 항목별 분포로 답하십시오.\n"
+        "미기입 현황(빈칸이 있는 컬럼의 건수·해당 ID)과 항목별 분포로 답하십시오. "
+        "집계표의 '대상 행 수'·'기재 완료'·'고유값 종류'는 미기입 건수가 아닙니다.\n"
         "기대결과 누락·중복 TC를 물으면 [TC 품질 점검①②] 표의 건수와 ID로 답하고, 중복은 '의심'으로 표현하십시오.\n"
         "TC ID는 [컬럼별 미기입·오기 의심 TC ID 명단]에 있는 것만 쓰고, 명단에 없는 ID나 범위를 지어내지 마십시오."
     )
@@ -758,6 +782,7 @@ def _execute_chat_turn(
     )
     if not is_llm_failure(ans_text):
         ans_text = _tidy_chat_answer(_strip_rule_echo(ans_text, chat_rules), user_q)
+        ans_text = _fix_zero_missing_claims(ans_text, target_df)
     model_short = MODEL_LABELS.get(chat_model, chat_model).split("(")[0].strip()
 
     rag_badge = " + 📚 사내 규정 참고" if rag_knowledge_text else ""
