@@ -250,6 +250,72 @@ def _fix_repeated_section4(report_text: str, facts: dict) -> str:
     return "\n".join(out)
 
 
+# 12/28 서버 실측(llama3.1, 배민 TC): '검증 편중' 항목에 실제 제안 대신 작성 지침을 풀어 쓴 문장만 남음
+# ("…판단하고, 보강할 경계값·예외 테스트를 제안합니다", "경계값: …뜻합니다") -> 지침 풀어쓰기 줄은 지우고,
+# 기능 + 입력 조건 형태의 예시가 하나도 없으면 시나리오 묶음의 실제 TC 이름으로 코드가 예시를 채움
+_BIAS_ECHO = re.compile(
+    r"(제안합니다|제안하십시오|뜻합니다|판단하고|판단하십시오|판단합니다|기능 이름\s*\+\s*입력|입력값의 경계|"
+    r"입력 조건\(빈 값|2~3개|묶음 건수가 아니라)"
+)
+_TEST_CONDITIONS = [
+    (("검색", "조회", "찾기"), "빈 검색어 · 특수문자만 입력"),
+    (("삭제",), "마지막 남은 항목 삭제 · 삭제 중 네트워크 끊김"),
+    (("결제", "주문", "쿠폰", "적용", "포인트"), "만료된 쿠폰 · 결제 중 네트워크 끊김"),
+    (("로그인", "인증", "비밀번호"), "잘못된 비밀번호 연속 입력 · 만료된 세션"),
+    (("등록", "작성", "입력", "추가", "담기"), "필수 값 빈칸 · 최대 글자 수 초과"),
+    (("변경", "수정", "설정", "선택"), "변경 중 앱 종료 · 허용 범위 밖 값"),
+]
+
+
+def _test_condition(item: str) -> str:
+    for keys, cond in _TEST_CONDITIONS:
+        if any(k in item for k in keys):
+            return cond
+    return "네트워크 끊김 · 권한 거부 상태"
+
+
+def _fix_bias_section(report_text: str, facts: dict) -> str:
+    lines = report_text.splitlines()
+    start = next((i for i, l in enumerate(lines) if "검증 편중" in l and "보완 관점" in l), None)
+    if start is None:
+        return report_text
+    end = start + 1
+    while end < len(lines):
+        s = lines[end].strip()
+        if s.startswith("#") or re.match(r"^[-*•]\s*\*\*", s) and not lines[end].startswith((" ", "\t")):
+            break
+        end += 1
+    head = lines[start]
+    # 제목 줄 뒤에 붙은 내용에서도 지침 풀어쓰기 문장은 지움
+    if ":" in head and _BIAS_ECHO.search(head.split(":", 1)[1]):
+        head = head.split(":", 1)[0] + ":"
+    body = [l for l in lines[start + 1:end] if not _BIAS_ECHO.search(l)]
+    body = [l for l in body if not re.fullmatch(r"\s*[-*•]?\s*(경계값|예외 테스트|편중 여부)\s*[:：]?\s*", l)]
+    text_now = head + "\n" + "\n".join(body)
+    tail_blank = []
+    while body and not body[-1].strip():
+        tail_blank.append(body.pop())
+    targets = facts.get("test_targets") or []
+    if not re.search(r"\S\s*\+\s*\S", text_now.split(":", 1)[-1]) and targets:
+        if not any("편중" in l for l in body) and facts.get("group_low"):
+            body.append(f"  - 편중: '{facts.get('group_top') or '가장 큰 묶음'}'에 검증이 몰려 있고, "
+                        f"'{facts['group_low']}'은 TC가 적어 보강 후보입니다.")
+        body.append("  - 보강할 예외 테스트 (예시):")
+        used_items, used_conds = set(), set()
+        for t in targets[:3]:
+            # 같은 입력 조건이 겹치지 않도록 묶음 안에서 다른 TC를 고름
+            cands = [i for i in (t.get("items") or [t["item"]]) if i not in used_items]
+            pick = next((i for i in cands if _test_condition(i) not in used_conds), cands[0] if cands else None)
+            if not pick:
+                continue
+            used_items.add(pick)
+            used_conds.add(_test_condition(pick))
+            body.append(f"    - {pick} + {_test_condition(pick)}")
+    if not any(l.strip() for l in body) and not head.split(":", 1)[-1].strip():
+        body.append("  - 비슷한 TC 묶음 정보가 없어 편중 판단은 생략합니다. 기능별로 빈 값 · 최대값 · 네트워크 끊김 같은 예외 입력 TC가 있는지 확인이 필요합니다.")
+    return "\n".join(lines[:start] + [head] + body + tail_blank + lines[end:])
+
+
 def _ensure_complete_report(
     report_text: str,
     verdict_banner: str,
@@ -490,6 +556,7 @@ def reporter_node(state: dict[str, Any], config: RunnableConfig | None = None) -
         body = _strip_prompt_echo(body, guide_lines)
         body = _drop_zero_type_measures(body, data_summary, allowed_types=facts.get("measure_types") or [])
         body = _fix_repeated_section4(body, facts)
+        body = _fix_bias_section(body, facts)
         raw_report = facts["fixed_sections"].rstrip() + "\n\n" + body.lstrip()
     elif is_tc:
         raw_report = _drop_zero_type_measures(raw_report, data_summary)

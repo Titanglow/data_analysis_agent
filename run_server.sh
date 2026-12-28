@@ -19,7 +19,7 @@ is_running() { tmux has-session -t "$SESSION" 2>/dev/null; }
 start() {
   # 앱이 오류로 꺼져도 tmux 창이 남아 있어 'tmux attach -t agent'로 오류 메시지를 볼 수 있음
   tmux new-session -d -s "$SESSION" \
-    "source $VENV/bin/activate && streamlit run app.py --server.address=0.0.0.0 --server.port=$PORT; echo; echo '[앱이 종료되었습니다. 위 메시지를 확인하세요]'; exec bash"
+    ". $VENV/bin/activate && streamlit run app.py --server.address=0.0.0.0 --server.port=$PORT; echo; echo '[앱이 종료되었습니다. 위 메시지를 확인하세요]'; exec bash"
   IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   echo "실행됨: http://${IP:-localhost}:$PORT"
   echo "로그 보기: tmux attach -t $SESSION  (빠져나오기: Ctrl+B 다음 D)"

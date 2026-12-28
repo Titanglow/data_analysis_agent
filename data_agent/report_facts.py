@@ -197,6 +197,7 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         s2.append("- **분류 컬럼별 분포**: 분류 컬럼 없음 (Priority·Category 같은 분류 칸이 없는 양식)")
     g_col, g_df = _scenario_groups(tables)
     group_brief = ""
+    test_targets: list[dict] = []
     if g_df is not None:
         s2.append(f"- **비슷한 TC 묶음 ({g_col} 낱말 기준 상위 묶음)**:")
         for _, r in g_df.head(5).iterrows():
@@ -208,6 +209,12 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         group_brief = (f"가장 큰 묶음 {_clean_group(top['주제/분류 그룹'])} {int(top['건수'])}건 ({float(top['비중(%)']):.1f}%), "
                        f"가장 작은 묶음 {_clean_group(low['주제/분류 그룹'])} {int(low['건수'])}건 ({float(low['비중(%)']):.1f}%), "
                        f"묶음 수 {len(g_df)}개")
+        # 예외 테스트 예시를 코드로 만들 때 쓸 대상: 가장 작은 묶음(보강 후보) → 가장 큰 묶음 → 두 번째 묶음 순
+        picks = [low, top] + ([named.iloc[1]] if len(named) > 2 else [])
+        for r in picks:
+            items = [p.strip() for p in re.sub(r"\s*외\s*\d+건\s*$", "", str(r.get("포함된 상세 항목", ""))).split(", ") if p.strip()]
+            if items:
+                test_targets.append({"group": _clean_group(r["주제/분류 그룹"]), "item": items[0][:40], "items": [i[:40] for i in items[:5]]})
 
     # ---- 3·4번용 확정 사실
     measure, zero = [], []
@@ -252,6 +259,9 @@ def build_report_facts(tables: dict, df: pd.DataFrame, verdict: str, threshold: 
         "zero_types": zero,
         "blank_cols": [r["col"] for r in blank_cols[:3]],
         "suspect_cols": [r["col"] for r in susp_cols[:3]],
+        "test_targets": test_targets,
+        "group_low": test_targets[0]["group"] if test_targets else "",
+        "group_top": test_targets[1]["group"] if len(test_targets) > 1 else "",
         # 숫자 검증 노드(verifier_node)가 AI 리포트의 숫자를 대조할 정답표
         "verify": {
             "total": total,
