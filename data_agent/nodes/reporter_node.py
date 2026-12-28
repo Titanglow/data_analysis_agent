@@ -291,6 +291,9 @@ def _fix_bias_section(report_text: str, facts: dict) -> str:
         head = head.split(":", 1)[0] + ":"
     body = [l for l in lines[start + 1:end] if not _BIAS_ECHO.search(l)]
     body = [l for l in body if not re.fullmatch(r"\s*[-*•]?\s*(경계값|예외 테스트|편중 여부)\s*[:：]?\s*", l)]
+    # 'OO 관련 + 조건'처럼 기능 대신 묶음 이름을 쓴 예시는 실제 테스트로 쓸 수 없어 지우고 코드 예시로 대체
+    body = [l for l in body if not re.search(r"관련\s*['\"]?\s*\+", l)]
+    body = [l for l in body if not re.fullmatch(r"\s*[-*•]\s*(예시|보강할 경계값·예외 테스트|보강할 예외 테스트)\s*[:：]?\s*", l)]
     text_now = head + "\n" + "\n".join(body)
     tail_blank = []
     while body and not body[-1].strip():

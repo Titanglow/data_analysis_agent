@@ -11,6 +11,15 @@ from data_agent.excel_exporter import (
 )
 
 
+_BLANK_TEXT = {"", "None", "nan", "NaN", "<NA>", "NaT"}
+
+
+def _cat_str(s: pd.Series) -> pd.Series:
+    """차트·순위용 문자열 변환: 빈칸(None/NaN/공백)은 'None' 대신 '(빈칸)'으로 표시 (12/28 서버 화면에 'None 50건'으로 보이던 문제)"""
+    out = s.astype(object).where(s.notna(), "").astype(str).str.strip()
+    return out.where(~out.isin(_BLANK_TEXT), "(빈칸)")
+
+
 def is_manufacturing_df(df: pd.DataFrame) -> bool:
     if df is None or len(df) == 0:
         return False
@@ -178,7 +187,7 @@ def render_kpi_summary_cards(target_df: pd.DataFrame, threshold: float = DEFAULT
                 exceed_col_cnt += 1
 
         if cat_col:
-            vc = target_df[cat_col].astype(str).value_counts()
+            vc = _cat_str(target_df[cat_col]).value_counts()
             if not vc.empty:
                 top_val = vc.index[0]
                 top_cnt = int(vc.iloc[0])
@@ -193,7 +202,7 @@ def render_kpi_summary_cards(target_df: pd.DataFrame, threshold: float = DEFAULT
         sub_metric_label = "⚙️ 주요 속성 분포"
         sub_metric_val = f"총 {len(all_cols)}개 컬럼"
         if auto_or_res_col:
-            vc2 = target_df[auto_or_res_col].astype(str).value_counts()
+            vc2 = _cat_str(target_df[auto_or_res_col]).value_counts()
             if not vc2.empty:
                 v_name = vc2.index[0]
                 v_cnt = int(vc2.iloc[0])
@@ -333,7 +342,7 @@ def render_smart_charts(
     r1_c1, r1_c2 = st.columns(2)
 
     with r1_c1:
-        vc1 = target_df[primary_cat].astype(str).value_counts().head(12).reset_index()
+        vc1 = _cat_str(target_df[primary_cat]).value_counts().head(12).reset_index()
         vc1.columns = [primary_cat, "건수"]
         vc1["비중(%)"] = (vc1["건수"] / len(target_df) * 100).round(1)
         vc1["표시라벨"] = vc1.apply(
@@ -360,7 +369,7 @@ def render_smart_charts(
         st.plotly_chart(fig_c1, width="stretch", key=f"{key_prefix}_cat1")
 
     with r1_c2:
-        vc2 = target_df[secondary_cat].astype(str).value_counts().head(10).reset_index()
+        vc2 = _cat_str(target_df[secondary_cat]).value_counts().head(10).reset_index()
         vc2.columns = [secondary_cat, "건수"]
         vc2["짧은라벨"] = vc2[secondary_cat].apply(lambda x: shorten_long_label(str(x), 24))
         fig_c2 = px.pie(
@@ -402,8 +411,10 @@ def render_smart_charts(
         ) or secondary_cat
 
         if primary_cat and third_cat and primary_cat != third_cat:
-            top_prim_vals = target_df[primary_cat].astype(str).value_counts().head(10).index.tolist()
-            sub_cross = target_df[target_df[primary_cat].astype(str).isin(top_prim_vals)].copy()
+            top_prim_vals = _cat_str(target_df[primary_cat]).value_counts().head(10).index.tolist()
+            sub_cross = target_df[_cat_str(target_df[primary_cat]).isin(top_prim_vals)].copy()
+            sub_cross[primary_cat] = _cat_str(sub_cross[primary_cat])
+            sub_cross[third_cat] = _cat_str(sub_cross[third_cat])
             cross_df = sub_cross.groupby([primary_cat, third_cat], as_index=False).size()
             cross_df.columns = [primary_cat, third_cat, "건수"]
             cross_df[primary_cat] = cross_df[primary_cat].apply(lambda x: shorten_long_label(str(x), 18))
