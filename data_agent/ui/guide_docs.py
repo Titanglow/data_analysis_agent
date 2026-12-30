@@ -3,9 +3,9 @@
 사이드바 '📘 사용법 및 문서' 메뉴 (2026-12-30)
 
 맨 위 튜토리얼 창은 처음 한 번 보고 나면 다시 찾기 어려워서,
-사이드바에서 언제든 기능 안내서를 앱 안에서 보거나 PDF로 받을 수 있게 함.
-문서 파일: docs/guide/user_guide.pdf, 화면용 쪽 이미지: docs/guide/page-*.png
-(안내서를 고치면 같은 폴더의 PDF와 쪽 이미지를 같이 바꿔 넣으면 됨)
+사이드바에서 언제든 사용 가이드(16:9 슬라이드 8장)를 PPT처럼 넘겨 보거나 PDF로 받을 수 있게 함.
+문서 파일: docs/guide/user_guide.pdf, 화면용 슬라이드 이미지: docs/guide/page-*.png
+(가이드를 고치면 같은 폴더의 PDF와 슬라이드 이미지를 같이 바꿔 넣으면 됨)
 """
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ def _page_images() -> list[Path]:
     return sorted(GUIDE_DIR.glob("page-*.png"), key=lambda p: int(p.stem.split("-")[-1]))
 
 
-@st.dialog("📘 사용 가이드 (기능 안내서)", width="large")
+@st.dialog("📘 사용 가이드", width="large")
 def _guide_dialog() -> None:
-    """PPT처럼 한 쪽씩 넘겨 보기 (12/30 피드백: 전체를 한 번에 펼치니 너무 길다)"""
+    """PPT처럼 한 장씩 넘겨 보기 (12/30 피드백: 워드 안내서를 펼치니 너무 길다 → 가로 슬라이드로)"""
     pages = _page_images()
     if not pages:
         st.info("가이드 이미지가 없습니다. 아래 PDF 받기를 이용하세요.")
@@ -37,8 +37,8 @@ def _guide_dialog() -> None:
         if c3.button("다음 ▶", key="guide_next", disabled=idx >= n - 1, width="stretch"):
             idx += 1
         st.session_state["guide_page"] = idx
-        c2.markdown(f"<div style='text-align:center;padding-top:6px'><b>{idx + 1} / {n} 쪽</b></div>", unsafe_allow_html=True)
-        st.image(str(pages[idx]), width=700)  # A4 세로 한 쪽이 화면에 거의 다 들어오는 크기
+        c2.markdown(f"<div style='text-align:center;padding-top:6px'><b>{idx + 1} / {n}</b></div>", unsafe_allow_html=True)
+        st.image(str(pages[idx]), width="stretch")
     if GUIDE_PDF.exists():
         st.download_button(
             "⬇️ PDF로 받기", data=GUIDE_PDF.read_bytes(), file_name=PDF_DOWNLOAD_NAME,
@@ -51,7 +51,7 @@ def render_sidebar_guide() -> None:
     with st.expander("📘 사용법 및 문서", expanded=False):
         st.markdown(
             "1. 파일을 올리거나 샘플을 고릅니다.\n"
-            "2. **🔍 AI 원인 집중 분석 실행** 버튼을 누릅니다.\n"
+            "2. 3번에서 **🚀 AI 분석 시작**을 누릅니다.\n"
             "3. 맨 위 **한눈에 보기**부터 읽고, 궁금한 건 4번에서 물어봅니다."
         )
         if not GUIDE_DIR.exists():
