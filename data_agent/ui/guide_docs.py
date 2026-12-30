@@ -3,7 +3,7 @@
 사이드바 '📘 사용법 및 문서' 메뉴 (2026-12-30)
 
 맨 위 튜토리얼 창은 처음 한 번 보고 나면 다시 찾기 어려워서,
-사이드바에서 언제든 사용 가이드(16:9 슬라이드 8장)를 PPT처럼 넘겨 보거나 PDF로 받을 수 있게 함.
+사이드바에서 언제든 사용 가이드(16:9 슬라이드 8장)를 스크롤로 보거나 PDF로 받을 수 있게 함.
 문서 파일: docs/guide/user_guide.pdf, 화면용 슬라이드 이미지: docs/guide/page-*.png
 (가이드를 고치면 같은 폴더의 PDF와 슬라이드 이미지를 같이 바꿔 넣으면 됨)
 """
@@ -24,21 +24,12 @@ def _page_images() -> list[Path]:
 
 @st.dialog("📘 사용 가이드", width="large")
 def _guide_dialog() -> None:
-    """PPT처럼 한 장씩 넘겨 보기 (12/30 피드백: 워드 안내서를 펼치니 너무 길다 → 가로 슬라이드로)"""
+    """가로 슬라이드를 PDF처럼 위아래 스크롤로 보기 (12/30 피드백: 워드 쪽은 너무 길고, 넘김 버튼은 불편)"""
     pages = _page_images()
     if not pages:
         st.info("가이드 이미지가 없습니다. 아래 PDF 받기를 이용하세요.")
-    else:
-        n = len(pages)
-        idx = min(max(int(st.session_state.get("guide_page", 0)), 0), n - 1)
-        c1, c2, c3 = st.columns([1, 2, 1])
-        if c1.button("◀ 이전", key="guide_prev", disabled=idx == 0, width="stretch"):
-            idx -= 1
-        if c3.button("다음 ▶", key="guide_next", disabled=idx >= n - 1, width="stretch"):
-            idx += 1
-        st.session_state["guide_page"] = idx
-        c2.markdown(f"<div style='text-align:center;padding-top:6px'><b>{idx + 1} / {n}</b></div>", unsafe_allow_html=True)
-        st.image(str(pages[idx]), width="stretch")
+    for p in pages:
+        st.image(str(p), width="stretch")
     if GUIDE_PDF.exists():
         st.download_button(
             "⬇️ PDF로 받기", data=GUIDE_PDF.read_bytes(), file_name=PDF_DOWNLOAD_NAME,
@@ -58,7 +49,6 @@ def render_sidebar_guide() -> None:
             st.caption("가이드 문서가 아직 없습니다 (docs/guide).")
             return
         if st.button("📖 사용 가이드 보기", key="open_guide_btn", width="stretch"):
-            st.session_state["guide_page"] = 0
             _guide_dialog()
         if GUIDE_PDF.exists():
             st.download_button(
