@@ -47,6 +47,7 @@ from data_agent.ui.chatflow import (
     _stat_tables_cached,
 )
 from data_agent.ui.glance import render_glance, render_reading_guide, render_sample_card, render_tutorial_entry, TERM_HELP
+from data_agent.ui.guide_docs import render_sidebar_guide
 from data_agent.summary import build_glance, suggest_queries
 
 from data_agent.config import (
@@ -579,6 +580,7 @@ if st.session_state.get("current_file_sig") != new_file_sig:
 
 with st.sidebar:
     st.header("⚙️ 앱 화면 및 환경 설정")
+    render_sidebar_guide()
 
     theme_sel = st.radio(
         "화면 테마 변경",
